@@ -2640,3 +2640,95 @@ test('verified administrators and students both sign in with the password alone'
   assert.equal(studentBody.otpRequired, undefined, 'no code is asked of a verified student');
   assert.equal(studentBody.user.role, 'student');
 });
+
+test('My Reports lists only the signed-in student’s own lost and found reports, in every state', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const claimedOwn = items.find((entry) => entry.refCode === 'CSPC-LF-2026-018');
+  claimedOwn.claimed = true;
+  claimedOwn.status = 'claimed';
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const guest = await fetch(`${baseUrl}/api/items?type=mine`);
+  assert.equal(guest.status, 401);
+
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const response = await fetch(`${baseUrl}/api/items?type=mine`, { headers: { Cookie: studentCookie } });
+  assert.equal(response.status, 200);
+  const { items: mine } = await response.json();
+  assert.ok(mine.length > 0);
+  for (const item of mine) {
+    assert.ok(['lost', 'found'].includes(item.type), 'registered belongings stay in My Belongings');
+    assert.equal(String(item.reportedBy), 'student-test');
+    assert.equal(typeof item.ownerSummary.alertCount, 'number');
+    assert.equal(typeof item.ownerSummary.unreadAlertCount, 'number');
+    assert.equal(typeof item.ownerSummary.matchCount, 'number');
+  }
+  assert.ok(
+    mine.some((item) => item.refCode === 'CSPC-LF-2026-018'),
+    'claimed reports stay visible to their owner'
+  );
+
+  const otherCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const otherMine = await (await fetch(`${baseUrl}/api/items?type=mine`, { headers: { Cookie: otherCookie } })).json();
+  assert.equal(
+    otherMine.items.some((item) => String(item.reportedBy) === 'student-test'),
+    false,
+    'another student never sees someone else’s reports here'
+  );
+
+  const publicFeed = await (await fetch(`${baseUrl}/api/items`, { headers: { Cookie: otherCookie } })).json();
+  const someoneElses = publicFeed.items.find((item) => item.refCode === 'CSPC-LF-2026-017');
+  if (someoneElses) assert.equal(Object.hasOwn(someoneElses, 'ownerSummary'), false);
+});
+
+test('a student can edit their own open lost/found report, with the same limits as posting', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const otherCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const items = JSON.parse(originalItems);
+  const own = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  // Start from an open report whatever earlier tests left behind.
+  own.claimed = false;
+  own.status = 'active';
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+  const edit = {
+    title: 'Edited navy umbrella',
+    category: 'Others',
+    location: 'Library 2nd floor',
+    desc: 'Navy folding umbrella with a white strap.',
+    verification: 'Initials on the strap',
+  };
+  const send = (cookie, body, id = own.id) =>
+    fetch(`${baseUrl}/api/items/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal((await send(otherCookie, edit)).status, 403, 'only the reporter can edit');
+  assert.equal((await send(ownerCookie, { ...edit, title: 'x' })).status, 400);
+  assert.equal((await send(ownerCookie, { ...edit, category: 'Spaceships' })).status, 400);
+
+  const saved = await send(ownerCookie, edit);
+  assert.equal(saved.status, 200);
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === own.id);
+  assert.equal(stored.title, edit.title);
+  assert.equal(stored.verification, edit.verification);
+  assert.equal(stored.type, own.type, 'the report type and reference code cannot change');
+  assert.equal(stored.refCode, own.refCode);
+
+  const registered = await send(ownerCookie, edit, 12);
+  assert.equal(registered.status, 404, 'registered belongings keep their own edit route');
+
+  const claimedItems = JSON.parse(fs.readFileSync(itemsPath, 'utf8'));
+  const claimed = claimedItems.find((entry) => entry.id === own.id);
+  claimed.claimed = true;
+  claimed.status = 'claimed';
+  fs.writeFileSync(itemsPath, JSON.stringify(claimedItems));
+  assert.equal((await send(ownerCookie, edit)).status, 409, 'a returned report is reopened before editing');
+});

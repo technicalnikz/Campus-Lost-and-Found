@@ -10,7 +10,10 @@ let itemsRequestId = 0;
 let searchDebounceTimer = null;
 let pendingScrollItemId = null;
 let pendingStartPage = null;
-const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered'];
+const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered', 'mine'];
+// Signed-in-only views: they fall back to "All" on sign-out or when the session is gone.
+const PRIVATE_FEED_FILTERS = ['registered', 'mine'];
+const isPrivateFeedFilter = (filter = currentFilter) => PRIVATE_FEED_FILTERS.includes(filter);
 const FEED_SORTS = ['newest', 'oldest', 'title'];
 const FINDER_CONVERSATIONS_STORAGE_KEY = 'back2youFinderConversations';
 let accountUnreadNotificationCount = 0;
@@ -30,6 +33,8 @@ function renderGuestHeader() {
   const mobileLogout = document.getElementById('mobileMenuLogout');
   if (slot) slot.innerHTML = '<a href="/login" class="btn btn-primary nav-signin-btn">Sign In</a>';
   if (chipVault) chipVault.style.display = 'none';
+  const chipReports = document.getElementById('chipMyReports');
+  if (chipReports) chipReports.style.display = 'none';
   if (mobileLogout) mobileLogout.classList.remove('visible');
   refreshFinderNotificationsButton();
 }
@@ -85,6 +90,8 @@ function renderAuthenticatedHeader(user) {
     `;
   }
   if (chipVault) chipVault.style.display = 'inline-block';
+  const chipReports = document.getElementById('chipMyReports');
+  if (chipReports) chipReports.style.display = 'inline-block';
   refreshFinderNotificationsButton();
 }
 
@@ -154,8 +161,8 @@ document.addEventListener('keydown', (event) => {
     return;
   }
 
-  if (/^[1-5]$/.test(key) && !hasCommandModifier) {
-    const filters = ['all', 'lost', 'found', 'claimed', 'registered'];
+  if (/^[1-6]$/.test(key) && !hasCommandModifier) {
+    const filters = FEED_FILTERS;
     const tab = document.querySelector(`.filter-chips .chip[data-filter="${filters[Number(key) - 1]}"]`);
     if (tab && tab.getClientRects().length) {
       event.preventDefault();
@@ -395,7 +402,7 @@ async function handleDeleteAccount(event) {
       renderGuestHeader();
       closeDeleteAccountModal();
       document.getElementById('itemContact').value = '';
-      if (currentFilter === 'registered') setFilter('all');
+      if (isPrivateFeedFilter()) setFilter('all');
       fetchStats();
       fetchAndRenderItems();
       showToast(data.message);
@@ -538,6 +545,18 @@ async function fetchMyBelongingsCount() {
       const el = document.getElementById('myBelongingsCount');
       if (el) el.innerText = data.items.length;
     }
+  } catch (e) {}
+  fetchMyReportsCount();
+}
+
+// Count shown on the "My Reports" chip: every lost/found report the student posted.
+async function fetchMyReportsCount() {
+  if (!currentUser) return;
+  try {
+    const res = await fetch('/api/items?type=mine');
+    const data = await res.json();
+    const el = document.getElementById('myReportsCount');
+    if (data.success && el) el.textContent = data.items.length;
   } catch (e) {}
 }
 
@@ -713,6 +732,8 @@ async function fetchAndRenderItems(options = {}) {
   // only shows reports still needing attention; they stay visible under Claimed.
   if (['all', 'lost', 'found'].includes(currentFilter)) params.append('status', 'active');
   if (currentFilter === 'registered') params.append('type', 'registered');
+  // My Reports lists every state of the student's own reports, so no status filter.
+  if (currentFilter === 'mine') params.append('type', 'mine');
   if (currentLocationFilter) params.append('location', currentLocationFilter);
   if (search) params.append('search', search);
 
@@ -720,8 +741,8 @@ async function fetchAndRenderItems(options = {}) {
     const res = await fetch(`/api/items?${params.toString()}`);
     // A newer search or filter change has started; its result wins.
     if (requestId !== itemsRequestId) return;
-    if (res.status === 401 && currentFilter === 'registered') {
-      // "My Belongings" needs a session; fall back to the public feed.
+    if (res.status === 401 && isPrivateFeedFilter()) {
+      // "My Belongings" and "My Reports" need a session; fall back to the public feed.
       currentFilter = 'all';
       updateFilterUi();
       fetchAndRenderItems();
@@ -756,10 +777,28 @@ function renderItemsGrid(items) {
   const grid = document.getElementById('itemsGrid');
   const pagination = document.getElementById('itemsPagination');
   grid.classList.toggle('registered-belongings-grid', currentFilter === 'registered');
+  grid.classList.toggle('my-reports-grid', currentFilter === 'mine');
 
   if (!items || items.length === 0) {
     pagination.innerHTML = '';
     updateItemsSummary(0);
+    if (
+      currentFilter === 'mine' &&
+      !currentLocationFilter &&
+      !document.getElementById('searchInput').value.trim()
+    ) {
+      grid.innerHTML = `
+      <div class="feed-empty">
+        <p class="feed-empty-title">You haven't posted any reports yet</p>
+        <p class="feed-empty-text">Lost or found something on campus? Your reports will appear here with their alerts, possible matches and status.</p>
+        <div class="feed-empty-actions">
+          <button type="button" class="btn btn-outline" data-action="startReport" data-args='["found"]'>Report a found item</button>
+          <button type="button" class="btn btn-primary" data-action="startReport" data-args='["lost"]'>Report a lost item</button>
+        </div>
+      </div>
+    `;
+      return;
+    }
     if (currentFilter === 'registered') {
       grid.innerHTML = `
         <div style="grid-column: 1 / -1; text-align: center; padding: 3.5rem 1rem; background: rgba(59,130,246,0.06); border: 1.5px dashed rgba(59,130,246,0.35); border-radius: 16px;">
@@ -864,7 +903,10 @@ function renderItemsGrid(items) {
       const delBtnHtml = canDelete
         ? `<button class="btn-sm btn-del" data-action="deleteItem" data-args="${actionArgs(item.id)}">Remove</button>`
         : '';
-      const actionsHtml = matchBadgeHtml + delBtnHtml;
+      // My Reports swaps the badge + Remove button for the owner panel below.
+      const isMyReportsView = currentFilter === 'mine' && Boolean(item.ownerSummary);
+      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
+      const ownerPanelHtml = isMyReportsView ? myReportPanelHtml(item) : '';
 
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl
@@ -913,6 +955,7 @@ function renderItemsGrid(items) {
             ${item.claimedAt ? `<li><span class="listing-fact-icon" aria-hidden="true">✅</span><span>${cardTimeHtml(item.claimedAt, 'Claimed')}</span></li>` : ''}
           </ul>
           ${actionsHtml ? `<div class="card-actions listing-actions">${actionsHtml}</div>` : ''}
+          ${ownerPanelHtml}
         </div>
       </article>
     `;
@@ -929,6 +972,144 @@ function renderItemsGrid(items) {
 
 function isItemClaimed(item) {
   return Boolean(item && (item.claimed || item.status === 'claimed'));
+}
+
+// ── My Reports: owner panel on each of the student's own report cards ──────
+// Status, finder alerts, possible matches and Edit / Mark returned / Delete.
+// Everything resolves between students: no approval step.
+function myReportPanelHtml(item) {
+  const summary = item.ownerSummary || {};
+  const claimed = isItemClaimed(item);
+  const archived = item.status === 'archived';
+  const state = claimed ? 'returned' : archived ? 'archived' : item.type;
+  const statusText = claimed
+    ? 'Returned — this report is closed'
+    : archived
+      ? 'Archived — hidden from the campus listing'
+      : item.type === 'lost'
+        ? 'Still looking — visible to finders'
+        : 'Waiting for the owner to claim it';
+
+  const alerts = Number(summary.alertCount) || 0;
+  const unread = Number(summary.unreadAlertCount) || 0;
+  const matches = Number(summary.matchCount) || 0;
+  const alertLabel = alerts ? `${alerts} alert${alerts === 1 ? '' : 's'}${unread ? ` · ${unread} new` : ''}` : 'No alerts';
+  const matchLabel = matches ? `${matches} possible match${matches === 1 ? '' : 'es'}` : 'No matches yet';
+  const alertSignal = alerts
+    ? `<button type="button" class="my-report-signal${unread ? ' is-new' : ''}" data-action="openNotificationsModal" aria-label="Finder alerts: ${alertLabel}. Open notifications">`
+    : '<span class="my-report-signal is-empty">';
+  const matchSignal =
+    matches && item.potentialMatch
+      ? `<button type="button" class="my-report-signal is-match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="${matchLabel}. Review the closest one">`
+      : '<span class="my-report-signal is-empty">';
+
+  const actionArgsId = actionArgs(item.id);
+  const actions = [
+    claimed || archived
+      ? ''
+      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="openEditReportModal" data-args="${actionArgsId}">Edit</button>`,
+    archived
+      ? ''
+      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="markReportReturned" data-args="${actionArgsId}">${claimed ? 'Reopen' : 'Mark returned'}</button>`,
+    `<button type="button" class="btn-sm btn-del my-report-action" data-action="deleteItem" data-args="${actionArgsId}">Delete</button>`,
+  ].join('');
+
+  return `
+    <div class="my-report-panel">
+      <p class="my-report-status my-report-status--${state}"><span class="my-report-dot" aria-hidden="true"></span>${statusText}</p>
+      <div class="my-report-signals">
+        ${alertSignal}<span class="my-report-signal-icon" aria-hidden="true">🔔</span><span>${alertLabel}</span>${alerts ? '</button>' : '</span>'}
+        ${matchSignal}<span class="my-report-signal-icon" aria-hidden="true">✨</span><span>${matchLabel}</span>${matches && item.potentialMatch ? '</button>' : '</span>'}
+      </div>
+      <div class="my-report-actions">${actions}</div>
+    </div>`;
+}
+
+const REPORT_CATEGORIES = [
+  'Electronics',
+  'Water Bottles/Tumblers',
+  'ID / Cards',
+  'Bags & Wallets',
+  'Books & Documents',
+  'Keys',
+  'Clothing & Accessories',
+  'Jewelry',
+  'Sports Equipment',
+  'School Supplies',
+  'Others',
+];
+let editingReportId = null;
+
+function openEditReportModal(id) {
+  const item = loadedItems.find((entry) => String(entry.id) === String(id));
+  if (!item) return;
+  editingReportId = item.id;
+  document.getElementById('editReportRef').innerHTML =
+    `${item.type === 'found' ? 'Found' : 'Lost'} report · <span class="edit-report-ref">${escapeHtml(item.refCode || '')}</span>`;
+  document.getElementById('editReportName').value = item.title || '';
+  const category = document.getElementById('editReportCategory');
+  category.innerHTML = REPORT_CATEGORIES.map(
+    (name) => `<option value="${escapeHtml(name)}"${name === item.category ? ' selected' : ''}>${escapeHtml(name)}</option>`
+  ).join('');
+  setSelectValue(category, REPORT_CATEGORIES.includes(item.category) ? item.category : 'Others');
+  document.getElementById('editReportLocation').value = item.location || '';
+  document.getElementById('editReportDesc').value = item.desc || '';
+  document.getElementById('editReportVerification').value = item.verification || '';
+  const error = document.getElementById('editReportError');
+  error.hidden = true;
+  error.textContent = '';
+  const save = document.getElementById('editReportSaveBtn');
+  save.disabled = false;
+  save.textContent = 'Save changes';
+  document.getElementById('editReportModal').classList.add('open');
+}
+
+function closeEditReportModal() {
+  document.getElementById('editReportModal').classList.remove('open');
+  editingReportId = null;
+}
+
+async function submitEditReport(event) {
+  event.preventDefault();
+  if (!editingReportId) return;
+  const save = document.getElementById('editReportSaveBtn');
+  const error = document.getElementById('editReportError');
+  if (save.disabled) return;
+  const payload = {
+    title: document.getElementById('editReportName').value.trim(),
+    category: document.getElementById('editReportCategory').value,
+    location: document.getElementById('editReportLocation').value.trim(),
+    desc: document.getElementById('editReportDesc').value.trim(),
+    verification: document.getElementById('editReportVerification').value.trim(),
+  };
+  save.disabled = true;
+  save.textContent = 'Saving…';
+  error.hidden = true;
+  try {
+    const res = await fetch(`/api/items/${encodeURIComponent(editingReportId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || 'Could not save your changes.');
+    const id = editingReportId;
+    closeEditReportModal();
+    showToast(data.message || 'Report updated.');
+    pendingScrollItemId = id;
+    fetchAndRenderItems({ keepPage: true });
+  } catch (err) {
+    error.textContent = err.message || 'Could not save your changes.';
+    error.hidden = false;
+    save.disabled = false;
+    save.textContent = 'Save changes';
+  }
+}
+
+// "Mark returned" / "Reopen" reuse the reporter's own claim toggle (PATCH /:id/claim),
+// with wording for the owner rather than for verifying a claimant.
+function markReportReturned(id) {
+  openClaimModal(id, { owner: true });
 }
 
 function canShowItemQr(item) {
@@ -984,7 +1165,7 @@ function updateItemsSummary(total, start = 0, end = 0) {
     summary.textContent = '';
     return;
   }
-  const noun = currentFilter === 'registered' ? 'belonging' : 'item';
+  const noun = currentFilter === 'registered' ? 'belonging' : currentFilter === 'mine' ? 'report' : 'item';
   summary.textContent =
     total > itemsPerPage ? `Showing ${start}–${end} of ${total} ${noun}s` : `${total} ${noun}${total === 1 ? '' : 's'}`;
 }
@@ -1900,7 +2081,7 @@ function viewOwnReportFromScan() {
   closeOwnReportScanModal();
   if (!id) return;
   const filter =
-    item.type === 'registered' ? 'registered' : item.ownerView.status === 'claimed' ? 'claimed' : 'all';
+    item.type === 'registered' ? 'registered' : 'mine';
   if (currentFilter === filter && document.getElementById(`item-card-${id}`)) {
     scrollToAndHighlightItem(id);
     return;
@@ -4384,6 +4565,7 @@ async function handleFormSubmit(e) {
         showToast(`Report saved with Tracking Code: ${data.item.refCode}`);
       }
       openReportSuccessModal(data.item.refCode, data.item.id, data.potentialMatch);
+      fetchMyReportsCount();
       document.getElementById('items').scrollIntoView({ behavior: 'smooth' });
     } else {
       const message =
@@ -4459,6 +4641,7 @@ async function executeDelete() {
     const data = await response.json();
     if (!response.ok || !data.success) throw new Error(data.message || 'Permission denied.');
     fetchStats();
+    fetchMyReportsCount();
     fetchAndRenderItems();
     showToast('Report permanently removed.');
   } catch (err) {
@@ -4470,10 +4653,14 @@ function deleteItem(id) {
   openDeleteModal(id);
 }
 
-function openClaimModal(id) {
+function openClaimModal(id, options = {}) {
   const item = loadedItems.find((i) => String(i.id) === String(id));
   if (!item) return;
   targetClaimId = id;
+  if (options.owner) {
+    openOwnerReturnModal(item);
+    return;
+  }
 
   const titleEl = document.getElementById('claimModalTitle');
   const subtitleEl = document.getElementById('claimModalSubtitle');
@@ -4511,6 +4698,33 @@ function openClaimModal(id) {
   document.getElementById('claimConfirmModal').classList.add('open');
 }
 
+// The same confirm modal, worded for the student closing (or reopening) their own report.
+function openOwnerReturnModal(item) {
+  const claimed = isItemClaimed(item);
+  const proofGroup = document.getElementById('claimProofGroup');
+  document.getElementById('claimVerificationBox').style.display = 'none';
+  document.getElementById('claimantDetailsGroup').style.display = 'none';
+  document.getElementById('claimProofInput').value = '';
+  if (claimed) {
+    document.getElementById('claimModalTitle').innerText = 'Reopen this report?';
+    document.getElementById('claimModalSubtitle').innerText =
+      `"${item.title}" goes back on the campus listing so finders can reach you again.`;
+    proofGroup.style.display = 'none';
+    document.getElementById('claimModalBtn').innerText = 'Reopen report';
+  } else {
+    document.getElementById('claimModalTitle').innerText = 'Mark as returned';
+    document.getElementById('claimModalSubtitle').innerText =
+      item.type === 'lost'
+        ? `Got "${item.title}" back? This closes the report and removes it from the campus listing.`
+        : `Gave "${item.title}" back to its owner? This closes the report and removes it from the campus listing.`;
+    proofGroup.style.display = 'block';
+    document.querySelector('label[for="claimProofInput"]').textContent = 'How was it returned? (optional)';
+    document.getElementById('claimProofInput').placeholder = 'e.g. Met at the library desk on Friday';
+    document.getElementById('claimModalBtn').innerText = 'Mark returned';
+  }
+  document.getElementById('claimConfirmModal').classList.add('open');
+}
+
 function closeClaimModal() {
   document.getElementById('claimConfirmModal').classList.remove('open');
   document.getElementById('claimantDetailsGroup').style.display = 'none';
@@ -4532,7 +4746,8 @@ async function executeClaimToggle() {
     const data = await response.json();
     if (!response.ok || !data.success) throw new Error(data.message || 'Unable to update item status.');
     fetchStats();
-    fetchAndRenderItems();
+    if (currentFilter === 'mine') pendingScrollItemId = id;
+    fetchAndRenderItems({ keepPage: currentFilter === 'mine' });
     showToast(data.message);
   } catch (error) {
     showToast(error.message || 'Failed to update status.', true);

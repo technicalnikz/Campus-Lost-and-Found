@@ -267,6 +267,22 @@
                 (<span id="myBelongingsCount">0</span>)</span
               >
             </button>
+            <!-- Shares .chip-my-vault (private, signed-in-only chip styling and mobile rules)
+                 and its icon/count classes with My Belongings. -->
+            <button
+              class="chip chip-my-vault chip-my-reports"
+              data-filter="mine"
+              id="chipMyReports"
+              data-action="setFilter"
+              data-args='["mine", "$el"]'
+              style="display: none"
+            >
+              <span class="my-belongings-icon" aria-hidden="true">📋</span> My Reports<span
+                class="my-belongings-count"
+              >
+                (<span id="myReportsCount">0</span>)</span
+              >
+            </button>
           </div>
         </div>
 
@@ -950,6 +966,53 @@
     </div>
 
     <!-- DELETE CONFIRMATION MODAL -->
+    <!-- EDIT MY REPORT (My Reports → Edit). Peer-to-peer: saves straight away. -->
+    <div class="slip-overlay" id="editReportModal" data-close="closeEditReportModal">
+      <div class="modal-card modal-card--md" role="dialog" aria-modal="true" aria-labelledby="editReportTitle">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-heading modal-heading--flush" id="editReportTitle">Edit report</h2>
+            <p class="modal-subtitle" id="editReportRef"></p>
+          </div>
+          <button type="button" class="modal-close" data-action="closeEditReportModal" aria-label="Close">
+            &times;
+          </button>
+        </div>
+        <form id="editReportForm" class="edit-report-form" data-submit="submitEditReport" novalidate>
+          <div class="input-field modal-field">
+            <label for="editReportName">Item name</label>
+            <input type="text" id="editReportName" minlength="3" maxlength="100" required />
+          </div>
+          <div class="input-field modal-field">
+            <label for="editReportCategory">Category</label>
+            <select id="editReportCategory" required></select>
+          </div>
+          <div class="input-field modal-field">
+            <label for="editReportLocation">Location</label>
+            <input type="text" id="editReportLocation" minlength="3" maxlength="150" required />
+          </div>
+          <div class="input-field modal-field">
+            <label for="editReportDesc">Description</label>
+            <textarea id="editReportDesc" rows="3" minlength="5" maxlength="500" required></textarea>
+          </div>
+          <div class="input-field modal-field modal-field--last">
+            <label for="editReportVerification">Private detail <small>(only you can see this)</small></label>
+            <input
+              type="text"
+              id="editReportVerification"
+              maxlength="250"
+              placeholder="e.g. a scratch on the back, a name inside"
+            />
+          </div>
+          <p class="modal-alert" id="editReportError" role="alert" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline btn-compact" data-action="closeEditReportModal">Cancel</button>
+            <button type="submit" class="btn btn-primary btn-compact" id="editReportSaveBtn">Save changes</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <div class="slip-overlay" id="deleteConfirmModal" data-close="closeDeleteModal">
       <div class="modal-card modal-card--sm modal-card--danger modal-card--center">
         <div class="modal-icon" aria-hidden="true">🗑️</div>
@@ -1983,7 +2046,7 @@
             <dd>Focus item or admin search</dd>
           </div>
           <div>
-            <dt><kbd>1</kbd>–<kbd>5</kbd></dt>
+            <dt><kbd>1</kbd>–<kbd>6</kbd></dt>
             <dd>Switch item status filter</dd>
           </div>
           <div>

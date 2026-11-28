@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const { validateItemReport, sanitizeString } = require('../middleware/validate');
+const { ALLOWED_CATEGORIES, validateItemReport, sanitizeString } = require('../middleware/validate');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { isRateLimited, recordAttempt } = require('../middleware/rateLimit');
 const { readJsonArray, writeJsonArray } = require('../services/jsonStore');
@@ -1503,8 +1503,17 @@ router.get('/', (req, res) => {
   let items = getItems();
   const { type, location, search, category, status } = req.query;
 
-  // Registered belongings isolation: only owner can see their registered belongings
-  if (type === 'registered') {
+  // "My Reports": the signed-in student's own lost and found reports, in every state
+  // (active, claimed, archived), so they can follow and manage them in one place.
+  if (type === 'mine') {
+    if (!req.session?.user) {
+      return res.status(401).json({ success: false, message: 'Sign in to see your reports.' });
+    }
+    items = items.filter(
+      (i) => ['lost', 'found'].includes(i.type) && String(i.reportedBy) === String(req.session.user.id)
+    );
+  } else if (type === 'registered') {
+    // Registered belongings isolation: only owner can see their registered belongings
     if (!req.session?.user) {
       return res
         .status(401)
@@ -1561,9 +1570,11 @@ router.get('/', (req, res) => {
   // Attach match previews for active items
   const allItems = getItems();
   const enhancedItems = items.map((item) => {
-    const match = findMatch(item, allItems);
+    const matches = findMatches(item, allItems);
+    const match = matches[0] || null;
     const user = req.session?.user;
-    const canViewPrivateFields = user && (user.role === 'admin' || item.reportedBy === user.id);
+    const canViewPrivateFields = user && (user.role === 'admin' || String(item.reportedBy) === String(user.id));
+    const notifications = Array.isArray(item.notifications) ? item.notifications : [];
     const canRequestClaim = Boolean(
       user &&
       item.type === 'found' &&
@@ -1580,6 +1591,12 @@ router.get('/', (req, res) => {
           potentialMatch: match
             ? { id: match.id, title: match.title, location: match.location, type: match.type }
             : null,
+          // Owner-only summary for the My Reports view.
+          ownerSummary: {
+            alertCount: notifications.length,
+            unreadAlertCount: notifications.filter((notification) => !notification.read).length,
+            matchCount: matches.length,
+          },
         }
       : publicItemView(
           item,
@@ -3069,6 +3086,52 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
     message: `Item ${item.refCode} marked as claimed.`,
     item,
   });
+});
+
+// PATCH /api/items/:id - The reporter edits their own lost/found report. Same limits as
+// posting one. Peer-to-peer: no approval step. Matches are computed live from the saved
+// fields, so the edited report is re-matched on the next listing load.
+router.patch('/:id', requireAuth, async (req, res) => {
+  const items = getItems();
+  const item = items.find((entry) => String(entry.id) === String(req.params.id));
+  if (!item || !['lost', 'found'].includes(item.type)) {
+    return res.status(404).json({ success: false, message: 'Report not found.' });
+  }
+  if (String(item.reportedBy) !== String(req.session.user.id)) {
+    return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
+  }
+  if (isItemClaimed(item)) {
+    return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
+  }
+
+  const body = req.body || {};
+  const title = sanitizeString(body.title);
+  const category = sanitizeString(body.category);
+  const location = sanitizeString(body.location);
+  const desc = sanitizeString(body.desc);
+  const locationDetails = sanitizeString(body.locationDetails || '');
+  const verification = sanitizeString(body.verification || '');
+  const errors = [];
+  if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
+  if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
+  if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
+  if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
+  if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
+  if (errors.length) {
+    return res.status(400).json({ success: false, message: errors[0], errors });
+  }
+
+  const changed = ['title', 'category', 'location', 'desc', 'locationDetails', 'verification'].filter(
+    (field) => (item[field] || '') !== { title, category, location, desc, locationDetails, verification }[field]
+  );
+  Object.assign(item, { title, category, location, desc, locationDetails, verification });
+  if (changed.length) {
+    item.updatedAt = new Date().toISOString();
+    addItemActivity(item, req, 'Report edited', `Updated: ${changed.join(', ')}`);
+    saveItems(items);
+    await postgresStore.commitRequest();
+  }
+  res.json({ success: true, message: changed.length ? 'Report updated.' : 'No changes to save.', item });
 });
 
 // PATCH /api/items/:id/registered - Update a student's registered belonging.
