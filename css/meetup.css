@@ -578,6 +578,22 @@ html:has(#claimThreadModal.open) {
   font-size: 0.75rem;
   opacity: 0.85;
 }
+.thread-msg-photo-wrap {
+  margin-top: 0.25rem;
+}
+.thread-msg-photo {
+  display: block;
+  max-width: min(100%, 20rem);
+  max-height: 20rem;
+  border-radius: 10px;
+  object-fit: contain;
+  background: rgba(15, 23, 42, 0.08);
+}
+.thread-msg-photo-status {
+  color: inherit;
+  font-size: 0.8125rem;
+  opacity: 0.8;
+}
 .thread-msg--theirs {
   align-self: flex-start;
   border: 1px solid var(--well-border);
@@ -626,6 +642,8 @@ html:has(#claimThreadModal.open) {
 }
 .thread-compose {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
 }
 #claimThreadModal .thread-compose[hidden] {
@@ -638,6 +656,44 @@ html:has(#claimThreadModal.open) {
   border-radius: 10px;
   background: var(--field-bg, transparent);
   color: var(--text-main);
+}
+.thread-compose input[type='text'] {
+  min-width: 0;
+}
+.thread-compose .thread-photo-button {
+  flex: none;
+}
+.thread-photo-preview {
+  display: flex;
+  flex: 0 0 100%;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.thread-photo-preview[hidden] {
+  display: none;
+}
+.thread-photo-preview img {
+  width: 3rem;
+  height: 3rem;
+  flex: none;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.thread-photo-preview span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thread-photo-remove {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  text-decoration: underline;
+  cursor: pointer;
 }
 .thread-confirm {
   margin-top: 0.75rem;
