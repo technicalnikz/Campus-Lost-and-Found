@@ -789,15 +789,134 @@ test('a report owner cannot send a finder alert to themself through its QR code'
     headers: { Cookie: studentCookie },
   });
   assert.equal(lookupResponse.status, 200);
-  assert.equal((await lookupResponse.json()).item.isOwnReport, true);
+  const lookup = (await lookupResponse.json()).item;
+  assert.equal(lookup.isOwnReport, true);
+  assert.equal(lookup.ownerView.id, item.id);
+  assert.equal(lookup.ownerView.status, 'active');
+  assert.equal(typeof lookup.ownerView.unreadAlertCount, 'number');
+  assert.equal(Object.hasOwn(lookup, 'contact'), false);
 
+  const alertsBefore = (item.notifications || []).length;
   const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Cookie: studentCookie },
     body: JSON.stringify({ refCode: item.refCode, message: 'I found my own item.' }),
   });
   assert.equal(alertResponse.status, 403);
-  assert.match((await alertResponse.json()).message, /report you submitted/i);
+  assert.equal((await alertResponse.json()).code, 'OWN_REPORT');
+  const saved = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === item.id);
+  assert.equal((saved.notifications || []).length, alertsBefore, 'no alert was stored for the owner');
+});
+
+test('scanning someone else’s report QR keeps the normal finder flow and reveals no owner view', async (t) => {
+  const otherStudentCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  const items = JSON.parse(originalItems);
+  const item = items.find((entry) => entry.refCode === 'CSPC-LF-2026-013');
+  item.reportedBy = 'student-test';
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+
+  for (const headers of [{ Cookie: otherStudentCookie }, {}]) {
+    const lookupResponse = await fetch(`${baseUrl}/api/items/qr-lookup/${item.refCode}`, { headers });
+    const lookup = (await lookupResponse.json()).item;
+    assert.equal(lookup.isOwnReport, false);
+    assert.equal(Object.hasOwn(lookup, 'ownerView'), false, 'non-owners never receive owner fields');
+  }
+
+  const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: otherStudentCookie },
+    body: JSON.stringify({ refCode: item.refCode, message: 'I found this by the library.' }),
+  });
+  assert.equal(alertResponse.status, 200);
+});
+
+test('a registered belonging owner cannot message themself through its QR code, but can still run the QR test', async () => {
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+
+  const lookupResponse = await fetch(`${baseUrl}/api/items/qr-lookup/CSPC-REG-QR-0012`, {
+    headers: { Cookie: studentCookie },
+  });
+  const lookup = (await lookupResponse.json()).item;
+  assert.equal(lookup.isOwnReport, true);
+  assert.equal(lookup.ownerView.id, 12);
+
+  const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: studentCookie },
+    body: JSON.stringify({
+      refCode: 'CSPC-REG-QR-0012',
+      message: 'Messaging my own laptop.',
+      conversationToken: 'c'.repeat(64),
+    }),
+  });
+  assert.equal(alertResponse.status, 403);
+  assert.equal((await alertResponse.json()).code, 'OWN_REPORT');
+
+  // Test mode is the owner's deliberate check and is answered before the self-alert
+  // guard (a 502 here only means no SMTP server is configured in tests).
+  const testResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: studentCookie },
+    body: JSON.stringify({ refCode: 'CSPC-REG-QR-0012', message: 'QR test', testMode: true }),
+  });
+  assert.notEqual(testResponse.status, 403);
+});
+
+test('a lost-item owner cannot send a match-reference finder alert to themself', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const finderCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const pair = {
+    title: 'Self alert green umbrella',
+    category: 'Others',
+    location: 'Library',
+    contact: 'student@my.cspc.edu.ph',
+    desc: 'Green folding umbrella with a bamboo handle and a white strap.',
+  };
+  const lost = (
+    await (
+      await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { Cookie: ownerCookie },
+        body: reportFormData(null, { ...pair, type: 'lost' }),
+      })
+    ).json()
+  ).item;
+  const found = (
+    await (
+      await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { Cookie: finderCookie },
+        body: reportFormData(null, { ...pair, type: 'found' }),
+      })
+    ).json()
+  ).item;
+  const referenceResponse = await fetch(
+    `${baseUrl}/api/items/match-reference-token?lostId=${lost.id}&foundId=${found.id}`,
+    { headers: { Cookie: ownerCookie } }
+  );
+  assert.equal(referenceResponse.status, 200);
+  const { token } = await referenceResponse.json();
+
+  const selfAlert = await fetch(`${baseUrl}/api/items/match-reference-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: ownerCookie },
+    body: JSON.stringify({ token, message: 'Alerting myself.' }),
+  });
+  assert.equal(selfAlert.status, 403);
+  assert.equal((await selfAlert.json()).code, 'OWN_REPORT');
+
+  const finderAlert = await fetch(`${baseUrl}/api/items/match-reference-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: finderCookie },
+    body: JSON.stringify({ token, message: 'I have your umbrella.' }),
+  });
+  assert.equal(finderAlert.status, 200);
 });
 
 test('registered QR alerts create a secure owner-finder conversation with messaging, meetup, and mutual return confirmation', async (t) => {

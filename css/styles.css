@@ -808,6 +808,43 @@ body::after {
   justify-content: center;
 }
 
+/* ── Bell count badge ──
+   A capsule, not a fixed circle: min-width keeps "1"–"9" round, and the side padding
+   lets "10"–"99+" grow sideways (leftwards, over the bell) instead of clipping.
+   tabular-nums gives every digit the same width, so the badge does not jitter as the
+   count changes. The 2px ring matches the navbar fill (--bar-bg), so in either theme
+   the badge looks cut out of the button rather than outlined. */
+:root {
+  --notif-count-bg: #dc2626; /* white on this is 4.8:1, readable at 11px bold */
+  --notif-count-fg: #ffffff;
+  --notif-count-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+}
+[data-theme='light'] {
+  --notif-count-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
+}
+:root .notif-bell-btn .notif-badge {
+  top: -0.3rem;
+  right: -0.4rem;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  padding: 0 0.3rem;
+  border: 2px solid var(--bar-bg, var(--bg-dark));
+  border-radius: 999px;
+  background: var(--notif-count-bg);
+  box-shadow: var(--notif-count-shadow);
+  color: var(--notif-count-fg);
+  font-size: 0.6875rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  letter-spacing: 0;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: center;
+}
+
 /* Hamburger */
 .menu-toggle {
   display: none;

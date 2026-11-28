@@ -823,15 +823,45 @@
         <div class="modal-header">
           <div>
             <h2 class="modal-heading modal-heading--plain" id="ownReportScanTitle">This is your report</h2>
-            <p class="modal-subtitle">
-              You reported this item, so you can’t send a finder alert to yourself. The item’s QR code is still available
-              for someone else to scan.
+            <p class="modal-subtitle" id="ownReportScanSubtitle">
+              You reported this item, so the finder form is turned off: alerts and messages can’t be sent to yourself.
+              Anyone else who scans this QR code can still reach you.
             </p>
           </div>
           <button type="button" class="modal-close" data-action="closeOwnReportScanModal" aria-label="Close">&times;</button>
         </div>
-        <div class="modal-actions modal-actions--center">
-          <button type="button" class="btn btn-primary btn-compact" data-action="closeOwnReportScanModal">Got it</button>
+        <div class="own-report-summary">
+          <div class="own-report-summary-head">
+            <span class="item-badge" id="ownReportScanBadge"></span>
+            <span class="ref-code" id="ownReportScanRef"></span>
+          </div>
+          <h3 class="own-report-title" id="ownReportScanItemTitle"></h3>
+          <dl class="own-report-facts">
+            <div><dt>Status</dt><dd id="ownReportScanStatus"></dd></div>
+            <div><dt>Location</dt><dd id="ownReportScanLocation"></dd></div>
+            <div><dt id="ownReportScanDateLabel">Reported</dt><dd id="ownReportScanDate"></dd></div>
+            <div><dt>Finder alerts</dt><dd id="ownReportScanAlerts"></dd></div>
+          </dl>
+        </div>
+        <div class="modal-actions own-report-actions">
+          <button type="button" class="btn btn-primary btn-compact" data-action="viewOwnReportFromScan">
+            View my report
+          </button>
+          <button type="button" class="btn btn-outline btn-compact" data-action="openOwnReportAlerts">
+            Check alerts
+          </button>
+          <button type="button" class="btn btn-outline btn-compact" id="ownReportScanQrBtn" data-action="openOwnReportQr">
+            View / print QR
+          </button>
+          <button
+            type="button"
+            class="btn btn-outline btn-compact"
+            id="ownReportScanTestBtn"
+            data-action="openOwnReportFinderTest"
+            hidden
+          >
+            Test finder screen
+          </button>
         </div>
       </div>
     </div>

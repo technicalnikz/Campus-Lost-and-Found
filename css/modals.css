@@ -1221,3 +1221,82 @@
   font-family: inherit;
   resize: none;
 }
+
+/* ── "This is your report" (own QR code scanned) ── */
+#ownReportScanModal .modal-card {
+  text-align: left;
+}
+.own-report-summary {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0.25rem 0 1.1rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--well-border, var(--surface-subtle-border));
+  border-radius: 14px;
+  background: var(--well-bg, var(--surface-subtle));
+}
+.own-report-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.own-report-title {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.own-report-facts {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.875rem;
+}
+.own-report-facts > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+.own-report-facts dt {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.own-report-facts dd {
+  margin: 0;
+  color: var(--text-main);
+  overflow-wrap: anywhere;
+}
+.own-report-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.own-report-actions > .btn {
+  min-height: 2.5rem;
+  margin: 0;
+}
+.own-report-actions > [hidden] {
+  display: none;
+}
+@media (max-width: 380px) {
+  .own-report-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 480px) {
+  /* Label above value: the values get the full width instead of a narrow column. */
+  .own-report-facts {
+    gap: 0.55rem;
+  }
+  .own-report-facts > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.05rem;
+  }
+  .own-report-facts dt {
+    font-size: 0.75rem;
+    letter-spacing: 0.02em;
+  }
+}

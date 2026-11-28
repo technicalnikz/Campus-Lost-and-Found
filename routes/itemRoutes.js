@@ -334,6 +334,19 @@ function getFinderAlertOwner(item) {
     : readJsonArray(USERS_FILE).find((user) => String(user.id) === String(item.reportedBy));
 }
 
+// True when the signed-in user is the person who reported (or registered) this item.
+// Used to stop the QR finder flow from sending alerts, messages or conversations to
+// oneself. ownerEmail covers registered belongings, which also record the owner's email.
+function isReportOwner(item, user) {
+  if (!item || !user?.id) return false;
+  if (item.reportedBy && item.reportedBy !== 'guest' && String(item.reportedBy) === String(user.id)) return true;
+  return Boolean(
+    item.ownerEmail && user.email && String(item.ownerEmail).trim().toLowerCase() === String(user.email).trim().toLowerCase()
+  );
+}
+
+const OWN_REPORT_MESSAGE = 'This is your own report, so you cannot send a finder alert or message to yourself.';
+
 function isItemClaimed(item) {
   return Boolean(item.claimed || item.status === 'claimed');
 }
@@ -1598,7 +1611,12 @@ router.get('/qr-lookup/:refCode', (req, res) => {
     return res.status(404).json({ success: false, message: 'Item not found for this QR code.' });
   }
 
+  const isOwnReport = isReportOwner(item, req.session?.user);
+  const notifications = Array.isArray(item.notifications) ? item.notifications : [];
+
   // Strictly sanitized public payload — NEVER return owner phone, email, or social media!
+  // The owner scanning their own code also gets the fields they already see on their
+  // own listing card (id, status, dates, alert counts) so the app can show an owner view.
   res.json({
     success: true,
     item: {
@@ -1609,9 +1627,19 @@ router.get('/qr-lookup/:refCode', (req, res) => {
       location: item.location,
       instructions: item.instructions || '',
       isRegisteredBelonging: item.type === 'registered',
-      isOwnReport:
-        ['lost', 'found'].includes(item.type) &&
-        Boolean(req.session?.user && String(item.reportedBy) === String(req.session.user.id)),
+      isOwnReport,
+      ...(isOwnReport
+        ? {
+            ownerView: {
+              id: item.id,
+              status: isItemClaimed(item) ? 'claimed' : item.status || 'active',
+              reportedAt: item.createdAt || item.date || null,
+              claimedAt: item.claimedAt || null,
+              alertCount: notifications.length,
+              unreadAlertCount: notifications.filter((notification) => !notification.read).length,
+            },
+          }
+        : {}),
     },
   });
 });
@@ -1687,15 +1715,10 @@ router.post('/anonymous-notify', async (req, res) => {
       });
     }
 
-    if (
-      targetItem &&
-      ['lost', 'found'].includes(targetItem.type) &&
-      req.session?.user &&
-      String(targetItem.reportedBy) === String(req.session.user.id)
-    ) {
-      return res
-        .status(403)
-        .json({ success: false, message: 'You cannot send a finder alert to a report you submitted.' });
+    // Lost, found and registered alike: an owner never alerts, messages or opens a
+    // conversation with themself. (Registered owners use the explicit test mode above.)
+    if (isReportOwner(targetItem, req.session?.user)) {
+      return res.status(403).json({ success: false, code: 'OWN_REPORT', message: OWN_REPORT_MESSAGE });
     }
     const submissionFingerprint = finderSubmissionFingerprint(
       searchRef,
@@ -2102,6 +2125,11 @@ router.post('/match-reference-notify', async (req, res) => {
     }
     if (!findMatches(lost, items).some((match) => String(match.id) === String(found.id))) {
       return res.status(403).json({ success: false, message: 'This item pair is no longer an available match.' });
+    }
+
+    // The lost-item owner scanning a match reference must not alert themself.
+    if (isReportOwner(lost, req.session?.user)) {
+      return res.status(403).json({ success: false, code: 'OWN_REPORT', message: OWN_REPORT_MESSAGE });
     }
 
     const owner = getStudentReporter(lost, readJsonArray(USERS_FILE));
