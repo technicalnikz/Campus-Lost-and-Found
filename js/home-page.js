@@ -2655,6 +2655,10 @@ let pendingClaimStart = null;
 // tell which ones are new (and worth a toast) instead of just the full history.
 let lastKnownThreadMessageCount = 0;
 let claimThreadPollTimer = null;
+let registeredConversationExpiryTimer = null;
+let conversationPhotoObjectUrls = new Map();
+let conversationPhotoGeneration = 0;
+let selectedConversationPhotoUrl = null;
 
 // Polls while the conversation is open so a reply shows up without reopening the
 // modal or refreshing the page; stops itself once the modal closes or the tab
@@ -2677,6 +2681,11 @@ function stopClaimThreadPolling() {
 
 function resetClaimThreadComposer() {
   document.querySelector('#claimThreadModal .thread-compose').hidden = false;
+  document.getElementById('claimThreadPhotoButton').hidden = true;
+  clearTimeout(registeredConversationExpiryTimer);
+  registeredConversationExpiryTimer = null;
+  resetConversationPhotoSelection();
+  clearConversationPhotoUrls();
   resetClaimThreadHandover();
 }
 
@@ -2895,6 +2904,10 @@ function closeClaimThreadModal() {
   activeClaimThreadId = null;
   activeRegisteredFinderConversation = null;
   pendingClaimStart = null;
+  clearTimeout(registeredConversationExpiryTimer);
+  registeredConversationExpiryTimer = null;
+  resetConversationPhotoSelection();
+  clearConversationPhotoUrls();
   stopClaimThreadPolling();
   document.getElementById('claimThreadModal').classList.remove('open');
 }
@@ -2933,9 +2946,16 @@ function claimThreadMessagesHtml(messages) {
       ]
         .filter(Boolean)
         .join(' ');
+      const photoHtml = message.photoUrl
+        ? `<div class="thread-msg-photo-wrap">
+            <img class="thread-msg-photo" data-photo-url="${escapeHtml(message.photoUrl)}" alt="Photo attached to conversation" hidden />
+            <span class="thread-msg-photo-status">Loading photo…</span>
+          </div>`
+        : '';
       return `
     <div class="${classes}">
-      <p class="thread-msg-text">${escapeHtml(message.text)}</p>
+      ${message.text ? `<p class="thread-msg-text">${escapeHtml(message.text)}</p>` : ''}
+      ${photoHtml}
       ${showTime ? `<span class="thread-msg-time">${time}</span>` : ''}
     </div>`;
     })
@@ -2952,6 +2972,19 @@ function scrollClaimThreadToEnd(body, { smooth = true } = {}) {
 // Renders the thread and, on a background poll, toasts about any message the
 // other person sent since the last time this was called.
 function applyClaimThreadUpdate(thread, { silent = false } = {}) {
+  clearTimeout(registeredConversationExpiryTimer);
+  registeredConversationExpiryTimer = null;
+  if (activeRegisteredFinderConversation && thread.conversation?.expiresAt) {
+    const conversationId = activeRegisteredFinderConversation.id;
+    const expiresAt = Date.parse(thread.conversation.expiresAt);
+    if (Number.isFinite(expiresAt)) {
+      registeredConversationExpiryTimer = setTimeout(() => {
+        if (activeRegisteredFinderConversation?.id !== conversationId) return;
+        showToast('This finder conversation has expired.', true);
+        closeClaimThreadModal();
+      }, Math.max(0, expiresAt - Date.now()));
+    }
+  }
   const newFromOther = thread.messages.slice(lastKnownThreadMessageCount).filter((m) => !m.mine);
   if (silent && newFromOther.length) {
     showToast(
@@ -2998,6 +3031,10 @@ function renderClaimThread(thread) {
   }
 
   document.querySelector('#claimThreadModal .thread-compose').hidden = isCompleted;
+  const photoButton = document.getElementById('claimThreadPhotoButton');
+  photoButton.hidden = !isRegisteredConversation || isCompleted;
+  photoButton.textContent = document.getElementById('claimThreadPhotoInput').files.length ? 'Change photo' : 'Photo';
+  if (isRegisteredConversation) hydrateRegisteredConversationPhotos();
   const confirmBox = document.getElementById('claimThreadConfirm');
   if (isCompleted) {
     confirmBox.innerHTML = `
@@ -3020,6 +3057,98 @@ function renderClaimThread(thread) {
   if (isCompleted) renderClaimThreadMeetupNotification(null);
   else if (thread.meetupNotification) renderClaimThreadMeetupNotification(thread.meetupNotification);
   updateClaimThreadHandover();
+}
+
+function clearConversationPhotoUrls() {
+  conversationPhotoGeneration += 1;
+  conversationPhotoObjectUrls.forEach((url) => URL.revokeObjectURL(url));
+  conversationPhotoObjectUrls.clear();
+}
+
+function resetConversationPhotoSelection() {
+  const input = document.getElementById('claimThreadPhotoInput');
+  const preview = document.getElementById('claimThreadPhotoPreview');
+  if (!input || !preview) return;
+  input.value = '';
+  preview.hidden = true;
+  document.getElementById('claimThreadPhotoPreviewImage').removeAttribute('src');
+  document.getElementById('claimThreadPhotoPreviewName').textContent = '';
+  if (selectedConversationPhotoUrl) URL.revokeObjectURL(selectedConversationPhotoUrl);
+  selectedConversationPhotoUrl = null;
+  const button = document.getElementById('claimThreadPhotoButton');
+  if (button) button.textContent = 'Photo';
+}
+
+function selectConversationPhoto() {
+  if (!activeRegisteredFinderConversation) return;
+  document.getElementById('claimThreadPhotoInput').click();
+}
+
+function handleConversationPhotoSelection() {
+  const input = this;
+  const file = input.files[0];
+  if (!file) return;
+  if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+    resetConversationPhotoSelection();
+    showToast('Choose a JPEG, PNG, GIF, or WebP photo no larger than 5 MB.', true);
+    return;
+  }
+  if (selectedConversationPhotoUrl) URL.revokeObjectURL(selectedConversationPhotoUrl);
+  selectedConversationPhotoUrl = URL.createObjectURL(file);
+  const preview = document.getElementById('claimThreadPhotoPreview');
+  document.getElementById('claimThreadPhotoPreviewImage').src = selectedConversationPhotoUrl;
+  document.getElementById('claimThreadPhotoPreviewName').textContent = file.name;
+  preview.hidden = false;
+  document.getElementById('claimThreadPhotoButton').textContent = 'Change photo';
+}
+
+function removeConversationPhotoSelection() {
+  resetConversationPhotoSelection();
+}
+
+function hydrateRegisteredConversationPhotos() {
+  const conversation = activeRegisteredFinderConversation;
+  if (!conversation) return;
+  const generation = conversationPhotoGeneration;
+  document.querySelectorAll('#claimThreadBody .thread-msg-photo[data-photo-url]').forEach(async (image) => {
+    const url = image.dataset.photoUrl;
+    const wrapper = image.closest('.thread-msg-photo-wrap');
+    const status = wrapper?.querySelector('.thread-msg-photo-status');
+    const cachedUrl = conversationPhotoObjectUrls.get(url);
+    if (cachedUrl) {
+      image.src = cachedUrl;
+      image.hidden = false;
+      if (status) status.remove();
+      return;
+    }
+    try {
+      const response = await fetch(url, {
+        cache: 'no-store',
+        headers: registeredConversationHeaders(conversation),
+      });
+      if (!response.ok) throw new Error('Photo unavailable.');
+      const objectUrl = URL.createObjectURL(await response.blob());
+      if (
+        generation !== conversationPhotoGeneration ||
+        activeRegisteredFinderConversation?.id !== conversation.id
+      ) {
+        URL.revokeObjectURL(objectUrl);
+        return;
+      }
+      conversationPhotoObjectUrls.set(url, objectUrl);
+      image.src = objectUrl;
+      image.hidden = false;
+      if (status) status.remove();
+    } catch (error) {
+      if (
+        generation !== conversationPhotoGeneration ||
+        activeRegisteredFinderConversation?.id !== conversation.id
+      ) {
+        return;
+      }
+      if (status) status.textContent = 'Photo unavailable.';
+    }
+  });
 }
 
 // The last meetup notification fully rendered into the claim-thread box, so the 5s
@@ -3143,6 +3272,11 @@ async function refreshClaimThread({ silent = false } = {}) {
       : await fetch(`/api/items/claims/${encodeURIComponent(claimId)}/thread`, { cache: 'no-store' });
     const thread = await res.json();
     if (!res.ok || !thread.success) {
+      if (registeredConversation) {
+        closeClaimThreadModal();
+        if (!silent) showToast(thread.message || 'This conversation is no longer available.', true);
+        return;
+      }
       if (!silent) {
         showToast(thread.message || 'This conversation is no longer available.', true);
         closeClaimThreadModal();
@@ -3168,7 +3302,9 @@ async function sendClaimThreadMessage(event) {
   if (button.disabled) return;
   const input = document.getElementById('claimThreadInput');
   const text = input.value.trim();
-  if (!text || (!activeClaimThreadId && !activeRegisteredFinderConversation && !pendingClaimStart)) return;
+  const photoInput = document.getElementById('claimThreadPhotoInput');
+  const photo = activeRegisteredFinderConversation ? photoInput.files[0] : null;
+  if ((!text && !photo) || (!activeClaimThreadId && !activeRegisteredFinderConversation && !pendingClaimStart)) return;
   button.disabled = true;
   const originalLabel = button.textContent;
   button.textContent = 'Sending…';
@@ -3190,11 +3326,16 @@ async function sendClaimThreadMessage(event) {
       return;
     }
     const registeredConversation = activeRegisteredFinderConversation;
+    const registeredBody = photo ? new FormData() : JSON.stringify({ text });
+    if (photo) {
+      registeredBody.append('text', text);
+      registeredBody.append('photo', photo);
+    }
     const res = registeredConversation
       ? await fetch(registeredConversationEndpoint(registeredConversation, '/messages'), {
           method: 'POST',
-          headers: registeredConversationHeaders(registeredConversation, true),
-          body: JSON.stringify({ text }),
+          headers: registeredConversationHeaders(registeredConversation, !photo),
+          body: registeredBody,
         })
       : await fetch(`/api/items/claims/${encodeURIComponent(activeClaimThreadId)}/thread/messages`, {
           method: 'POST',
@@ -3204,6 +3345,7 @@ async function sendClaimThreadMessage(event) {
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.message || 'Could not send that message.');
     input.value = '';
+    resetConversationPhotoSelection();
     applyClaimThreadUpdate(data);
   } catch (error) {
     showToast(error.message || 'Network error. Please try again.', true);

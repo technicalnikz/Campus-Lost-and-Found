@@ -1920,6 +1920,21 @@
           <div class="thread-messages" id="claimThreadBody" aria-live="polite"></div>
 
           <form class="thread-compose" data-submit="sendClaimThreadMessage">
+            <button
+              type="button"
+              class="btn btn-outline btn-compact thread-photo-button"
+              id="claimThreadPhotoButton"
+              data-action="selectConversationPhoto"
+              aria-label="Attach a photo"
+              hidden
+            >Photo</button>
+            <input
+              type="file"
+              id="claimThreadPhotoInput"
+              accept="image/jpeg,image/png,image/gif,image/webp"
+              data-change="handleConversationPhotoSelection"
+              hidden
+            />
             <input
               type="text"
               id="claimThreadInput"
@@ -1927,9 +1942,18 @@
               placeholder="Type a message…"
               aria-label="Message"
               enterkeyhint="send"
-              required
             />
             <button type="submit" class="btn btn-primary btn-compact" id="claimThreadSendBtn">Send</button>
+            <div class="thread-photo-preview" id="claimThreadPhotoPreview" hidden>
+              <img id="claimThreadPhotoPreviewImage" alt="Selected photo preview" />
+              <span id="claimThreadPhotoPreviewName"></span>
+              <button
+                type="button"
+                class="thread-photo-remove"
+                data-action="removeConversationPhotoSelection"
+                aria-label="Remove selected photo"
+              >Remove</button>
+            </div>
           </form>
 
           <div class="thread-confirm" id="claimThreadConfirm"></div>

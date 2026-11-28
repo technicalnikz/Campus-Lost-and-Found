@@ -924,13 +924,20 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   const otherStudentCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
   const token = 'a'.repeat(64);
   const submissionKey = 'registered-conversation-test-01';
-  let conversationId;
-  t.after(() => {
-    if (!conversationId) return;
+  const conversationIds = [];
+  t.after(async () => {
+    if (!conversationIds.length) return;
     const itemsPath = path.join(dataDir, 'items.json');
     const items = JSON.parse(fs.readFileSync(itemsPath, 'utf8'));
     const item = items.find((entry) => entry.refCode === 'CSPC-REG-QR-0012');
-    if (item) item.notifications = item.notifications.filter((notification) => notification.id !== conversationId);
+    if (item) {
+      const photoStorage = require('../services/conversationPhotoStorage');
+      for (const id of conversationIds) {
+        const notification = item.notifications.find((entry) => entry.id === id);
+        if (notification) await photoStorage.removeFromConversation(notification.conversation);
+      }
+      item.notifications = item.notifications.filter((notification) => !conversationIds.includes(notification.id));
+    }
     fs.writeFileSync(itemsPath, JSON.stringify(items));
   });
 
@@ -946,7 +953,8 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   });
   assert.equal(alertResponse.status, 200);
   const alert = await alertResponse.json();
-  conversationId = alert.conversation.id;
+  const conversationId = alert.conversation.id;
+  conversationIds.push(conversationId);
   assert.equal(alert.conversation.token, token);
   assert.equal(Object.hasOwn(alert.notification, 'tokenHash'), false);
   assert.equal(Object.hasOwn(alert.notification.conversation, 'tokenHash'), false);
@@ -989,6 +997,30 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   const ownerMessage = await ownerMessageResponse.json();
   assert.equal(ownerMessage.messages.at(-1).mine, true);
 
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const ownerPhotoForm = new FormData();
+  ownerPhotoForm.set('photo', new Blob([pngBytes], { type: 'image/png' }), 'owner-proof.png');
+  const ownerPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/messages`,
+    { method: 'POST', headers: { Cookie: studentCookie }, body: ownerPhotoForm }
+  );
+  assert.equal(ownerPhotoResponse.status, 201);
+  const ownerPhotoThread = await ownerPhotoResponse.json();
+  const ownerPhotoMessage = ownerPhotoThread.messages.at(-1);
+  assert.equal(ownerPhotoMessage.mine, true);
+  assert.match(ownerPhotoMessage.photoUrl, /\/messages\/msg-[^/]+\/photo$/);
+
+  const unauthorizedUploadForm = new FormData();
+  unauthorizedUploadForm.set('photo', new Blob([pngBytes], { type: 'image/png' }), 'unauthorized.png');
+  const unauthorizedUploadResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/messages`,
+    { method: 'POST', headers: { Cookie: otherStudentCookie }, body: unauthorizedUploadForm }
+  );
+  assert.equal(unauthorizedUploadResponse.status, 404);
+
   const guestMessageResponse = await fetch(
     `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
     {
@@ -1000,6 +1032,122 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   assert.equal(guestMessageResponse.status, 201);
   const guestMessage = await guestMessageResponse.json();
   assert.equal(guestMessage.messages.at(-1).mine, true);
+
+  const guestPhotoForm = new FormData();
+  guestPhotoForm.set('text', 'Here is another identifying detail.');
+  guestPhotoForm.set('photo', new Blob([pngBytes], { type: 'image/png' }), 'finder-proof.png');
+  const guestPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    { method: 'POST', headers: guestHeaders, body: guestPhotoForm }
+  );
+  assert.equal(guestPhotoResponse.status, 201);
+  const guestPhotoThread = await guestPhotoResponse.json();
+  const guestPhotoMessage = guestPhotoThread.messages.at(-1);
+  assert.equal(guestPhotoMessage.mine, true);
+  assert.match(guestPhotoMessage.photoUrl, /\/guest\/messages\/msg-[^/]+\/photo$/);
+
+  const invalidPhotoForm = new FormData();
+  invalidPhotoForm.set('photo', new Blob(['not a png'], { type: 'image/png' }), 'invalid.png');
+  const invalidPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    { method: 'POST', headers: guestHeaders, body: invalidPhotoForm }
+  );
+  assert.equal(invalidPhotoResponse.status, 400);
+
+  const ownerPhotoReadResponse = await fetch(`${baseUrl}${ownerPhotoMessage.photoUrl}`, {
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(ownerPhotoReadResponse.status, 200);
+  assert.match(ownerPhotoReadResponse.headers.get('cache-control') || '', /private.*no-store/);
+  assert.match(ownerPhotoReadResponse.headers.get('content-type') || '', /^image\/png/);
+  assert.deepEqual(Buffer.from(await ownerPhotoReadResponse.arrayBuffer()), pngBytes);
+
+  const ownerPhotoForFinder = guestPhotoThread.messages.find((message) => message.id === ownerPhotoMessage.id);
+  assert.equal(ownerPhotoForFinder.mine, false);
+  const ownerPhotoReadByFinder = await fetch(`${baseUrl}${ownerPhotoForFinder.photoUrl}`, {
+    headers: guestHeaders,
+  });
+  assert.equal(ownerPhotoReadByFinder.status, 200);
+  assert.deepEqual(Buffer.from(await ownerPhotoReadByFinder.arrayBuffer()), pngBytes);
+
+  const guestPhotoForFinderResponse = await fetch(`${baseUrl}${guestPhotoMessage.photoUrl}`, {
+    headers: guestHeaders,
+  });
+  assert.equal(guestPhotoForFinderResponse.status, 200);
+  assert.deepEqual(Buffer.from(await guestPhotoForFinderResponse.arrayBuffer()), pngBytes);
+
+  const ownerLatestResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}`, {
+    headers: { Cookie: studentCookie },
+  });
+  const ownerLatestThread = await ownerLatestResponse.json();
+  const guestPhotoForOwner = ownerLatestThread.messages.find((message) => message.id === guestPhotoMessage.id);
+  assert.equal(guestPhotoForOwner.mine, false);
+  const guestPhotoReadByOwner = await fetch(`${baseUrl}${guestPhotoForOwner.photoUrl}`, {
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(guestPhotoReadByOwner.status, 200);
+  assert.deepEqual(Buffer.from(await guestPhotoReadByOwner.arrayBuffer()), pngBytes);
+
+  const crossOwnerPhotoRead = await fetch(`${baseUrl}${ownerPhotoMessage.photoUrl}`, {
+    headers: { Cookie: otherStudentCookie },
+  });
+  assert.equal(crossOwnerPhotoRead.status, 404);
+  const unauthorizedPhotoRead = await fetch(`${baseUrl}${guestPhotoMessage.photoUrl}`);
+  assert.equal(unauthorizedPhotoRead.status, 401);
+  const invalidTokenPhotoRead = await fetch(`${baseUrl}${guestPhotoMessage.photoUrl}`, {
+    headers: { Authorization: `Bearer ${'b'.repeat(64)}` },
+  });
+  assert.equal(invalidTokenPhotoRead.status, 404);
+
+  const persistedItemsAfterPhotos = JSON.parse(fs.readFileSync(path.join(dataDir, 'items.json'), 'utf8'));
+  const persistedConversation = persistedItemsAfterPhotos
+    .find((entry) => entry.refCode === 'CSPC-REG-QR-0012')
+    .notifications.find((notification) => notification.id === conversationId).conversation;
+  const privatePhotoPaths = persistedConversation.messages
+    .filter((message) => message.photo?.location?.startsWith('conversation-photo://'))
+    .map((message) => path.join(dataDir, 'conversation-photos', message.photo.location.slice('conversation-photo://'.length)));
+  assert.equal(privatePhotoPaths.length, 2);
+  privatePhotoPaths.forEach((photoPath) => assert.equal(fs.existsSync(photoPath), true));
+  assert.equal(fs.existsSync(path.join(dataDir, 'uploads', path.basename(privatePhotoPaths[0]))), false);
+
+  const deletionToken = 'c'.repeat(64);
+  const deletionAlertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'registered-conversation-delete-01' },
+    body: JSON.stringify({
+      refCode: 'CSPC-REG-QR-0012',
+      message: 'A second finder conversation for photo cleanup.',
+      conversationToken: deletionToken,
+    }),
+  });
+  assert.equal(deletionAlertResponse.status, 200);
+  const deletionAlert = await deletionAlertResponse.json();
+  const deletionConversationId = deletionAlert.conversation.id;
+  conversationIds.push(deletionConversationId);
+  const deletionPhotoForm = new FormData();
+  deletionPhotoForm.set('photo', new Blob([pngBytes], { type: 'image/png' }), 'delete-proof.png');
+  const deletionPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${deletionConversationId}/guest/messages`,
+    { method: 'POST', headers: { Authorization: `Bearer ${deletionToken}` }, body: deletionPhotoForm }
+  );
+  assert.equal(deletionPhotoResponse.status, 201);
+  const deletionItems = JSON.parse(fs.readFileSync(path.join(dataDir, 'items.json'), 'utf8'));
+  const deletionConversation = deletionItems
+    .find((entry) => entry.refCode === 'CSPC-REG-QR-0012')
+    .notifications.find((notification) => notification.id === deletionConversationId).conversation;
+  const deletionPhotoPath = path.join(
+    dataDir,
+    'conversation-photos',
+    deletionConversation.messages.at(-1).photo.location.slice('conversation-photo://'.length)
+  );
+  assert.equal(fs.existsSync(deletionPhotoPath), true);
+  const removeConversationResponse = await fetch(`${baseUrl}/api/items/notifications`, {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json', Cookie: studentCookie },
+    body: JSON.stringify({ notificationIds: [{ kind: 'item', recordId: '12', id: deletionConversationId }] }),
+  });
+  assert.equal(removeConversationResponse.status, 200);
+  assert.equal(fs.existsSync(deletionPhotoPath), false);
 
   const requestLocationResponse = await fetch(
     `${baseUrl}/api/items/registered-conversations/${conversationId}/meetup/request`,
@@ -1084,6 +1232,12 @@ test('registered QR alerts create a secure owner-finder conversation with messag
     headers: guestHeaders,
   });
   assert.equal(expiredResponse.status, 410);
+  privatePhotoPaths.forEach((photoPath) => assert.equal(fs.existsSync(photoPath), false));
+  const expiredItems = JSON.parse(fs.readFileSync(path.join(dataDir, 'items.json'), 'utf8'));
+  const expiredConversation = expiredItems
+    .find((entry) => entry.refCode === 'CSPC-REG-QR-0012')
+    .notifications.find((notification) => notification.id === conversationId).conversation;
+  assert.equal(expiredConversation.messages.some((message) => message.photo), false);
 
   const notificationReference = [{ kind: 'item', recordId: '12', id: conversationId }];
   const otherOwnerDeleteResponse = await fetch(`${baseUrl}/api/items/notifications`, {

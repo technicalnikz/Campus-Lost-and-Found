@@ -22,6 +22,7 @@ const {
 const messenger = require('../services/messenger');
 const postgresStore = require('../services/postgresStore');
 const supabaseStorage = require('../services/supabaseStorage');
+const conversationPhotoStorage = require('../services/conversationPhotoStorage');
 const reportAssistant = require('../services/reportAssistant');
 const imageModeration = require('../services/imageModeration');
 const matchScorer = require('../services/matchScorer');
@@ -70,7 +71,7 @@ function finderConversationTokenHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function loadRegisteredConversation(req, res, role) {
+async function loadRegisteredConversation(req, res, role) {
   const items = getItems();
   const item = items.find(
     (entry) =>
@@ -86,11 +87,6 @@ function loadRegisteredConversation(req, res, role) {
     res.status(404).json({ success: false, message: 'Finder conversation not found.' });
     return null;
   }
-  if (Date.parse(conversation.expiresAt) <= Date.now()) {
-    res.status(410).json({ success: false, message: 'This finder conversation has expired.' });
-    return null;
-  }
-
   if (role === 'owner') {
     if (String(item.reportedBy) !== String(req.session.user.id)) {
       res.status(404).json({ success: false, message: 'Finder conversation not found.' });
@@ -108,6 +104,20 @@ function loadRegisteredConversation(req, res, role) {
       res.status(404).json({ success: false, message: 'Finder conversation not found.' });
       return null;
     }
+  }
+
+  if (Date.parse(conversation.expiresAt) <= Date.now()) {
+    try {
+      if ((conversation.messages || []).some((message) => message.photo?.location)) {
+        await conversationPhotoStorage.removeFromConversation(conversation);
+        saveItems(items);
+        await postgresStore.commitRequest();
+      }
+    } catch (error) {
+      console.error('Could not remove photos from an expired finder conversation:', error);
+    }
+    res.status(410).json({ success: false, message: 'This finder conversation has expired.' });
+    return null;
   }
 
   return { items, item, notification, conversation, role };
@@ -138,6 +148,13 @@ function registeredConversationView(context) {
       text: message.text,
       mine: message.sender === role,
       createdAt: message.createdAt,
+      ...(message.photo?.location
+        ? {
+            photoUrl: `/api/items/registered-conversations/${encodeURIComponent(notification.id)}${
+              role === 'finder' ? '/guest' : ''
+            }/messages/${encodeURIComponent(message.id)}/photo`,
+          }
+        : {}),
     })),
     confirmedByMe: (conversation.confirmations || []).includes(role),
     confirmedByOther: (conversation.confirmations || []).includes(otherRole),
@@ -185,9 +202,22 @@ function pruneRegisteredConversationMeetup(conversation, now = Date.now()) {
 function registeredConversationHandler(role, handler) {
   return async (req, res, next) => {
     try {
-      const context = loadRegisteredConversation(req, res, role);
+      const context = req.registeredConversationContext || (await loadRegisteredConversation(req, res, role));
       if (!context) return;
       await handler(context, req, res);
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function authorizeRegisteredConversation(role) {
+  return async (req, res, next) => {
+    try {
+      const context = await loadRegisteredConversation(req, res, role);
+      if (!context) return;
+      req.registeredConversationContext = context;
+      next();
     } catch (error) {
       next(error);
     }
@@ -327,6 +357,54 @@ function getItems() {
 function saveItems(items) {
   writeJsonArray(ITEMS_FILE, items);
 }
+
+let expiredPhotoSweepRunning = false;
+async function removeExpiredRegisteredConversationPhotos() {
+  if (expiredPhotoSweepRunning) return;
+  expiredPhotoSweepRunning = true;
+  try {
+    const cleanup = async () => {
+      const items = getItems();
+      let changed = false;
+      const now = Date.now();
+      for (const item of items) {
+        for (const notification of Array.isArray(item.notifications) ? item.notifications : []) {
+          const conversation = notification.conversation;
+          const expiresAt = Date.parse(conversation?.expiresAt);
+          if (
+            !conversation ||
+            !Number.isFinite(expiresAt) ||
+            expiresAt > now ||
+            !(conversation.messages || []).some((message) => message.photo?.location)
+          ) {
+            continue;
+          }
+          try {
+            await conversationPhotoStorage.removeFromConversation(conversation);
+            changed = true;
+          } catch (error) {
+            console.error('Could not remove photos from an expired finder conversation:', error);
+          }
+        }
+      }
+      if (changed) {
+        saveItems(items);
+      }
+    };
+
+    if (postgresStore.isConfigured()) await postgresStore.withTransaction(cleanup);
+    else await cleanup();
+  } finally {
+    expiredPhotoSweepRunning = false;
+  }
+}
+
+const expiredPhotoSweep = setInterval(() => {
+  removeExpiredRegisteredConversationPhotos().catch((error) => {
+    console.error('Expired finder conversation photo cleanup failed:', error);
+  });
+}, 60 * 1000);
+expiredPhotoSweep.unref();
 
 function getFinderAlertOwner(item) {
   return item.ownerEmail
@@ -1812,7 +1890,18 @@ router.post('/anonymous-notify', async (req, res) => {
     };
 
     item.notifications.unshift(newNotification);
-    item.notifications = item.notifications.slice(0, 100);
+    const removedNotifications = item.notifications.splice(100);
+    try {
+      for (const notification of removedNotifications) {
+        await conversationPhotoStorage.removeFromConversation(notification.conversation);
+      }
+    } catch (error) {
+      console.error('Could not remove photos from an old finder conversation:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Could not save this finder alert because old conversation photos could not be removed.',
+      });
+    }
     saveItems(items);
     recordAttempt(finderAlertSenders, req.ip, FINDER_ALERT_SENDER_LIMIT);
     recordAttempt(finderAlertItems, String(item.id), FINDER_ALERT_ITEM_LIMIT);
@@ -1889,6 +1978,34 @@ router.get(
   })
 );
 
+function sendRegisteredConversationPhoto(role) {
+  return registeredConversationHandler(role, async (context, req, res) => {
+    const message = (context.conversation.messages || []).find((entry) => entry.id === req.params.messageId);
+    if (!message?.photo?.location || !conversationPhotoStorage.IMAGE_EXTENSIONS[message.photo.contentType]) {
+      return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    }
+    const photo = await conversationPhotoStorage.read(message.photo.location);
+    if (!photo) return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': message.photo.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(photo);
+  });
+}
+
+router.get(
+  '/registered-conversations/:conversationId/messages/:messageId/photo',
+  requireAuth,
+  sendRegisteredConversationPhoto('owner')
+);
+router.get(
+  '/registered-conversations/:conversationId/guest/messages/:messageId/photo',
+  sendRegisteredConversationPhoto('finder')
+);
+
 function sendRegisteredConversationMessage(role) {
   return registeredConversationHandler(role, async (context, req, res) => {
     const { conversation } = context;
@@ -1900,29 +2017,90 @@ function sendRegisteredConversationMessage(role) {
       return res.status(429).json({ success: false, message: 'Too many messages were sent. Please try again later.' });
     }
     const text = sanitizeString(req.body.text || '');
-    if (text.length < 1 || text.length > 500) {
-      return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+    if (text.length > 500 || (text.length < 1 && !req.file)) {
+      return res.status(400).json({ success: false, message: 'Add a message of up to 500 characters or attach a photo.' });
     }
-    conversation.messages.push({
+    if (req.file && !isValidImage(req.file)) {
+      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid image.' });
+    }
+
+    const message = {
       id: `msg-${crypto.randomUUID()}`,
       sender: role,
       text,
       createdAt: new Date().toISOString(),
-    });
-    conversation.messages = conversation.messages.slice(-500);
+    };
+    let uploadedPhotoLocation = null;
+    if (req.file) {
+      uploadedPhotoLocation = await conversationPhotoStorage.save(req.file, context.notification.id);
+      message.photo = {
+        location: uploadedPhotoLocation,
+        contentType: req.file.mimetype,
+      };
+    }
+
+    conversation.messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+    conversation.messages.push(message);
+    const removedMessages = conversation.messages.splice(0, Math.max(0, conversation.messages.length - 500));
+    try {
+      await conversationPhotoStorage.removeFromMessages(removedMessages);
+    } catch (error) {
+      if (message.photo?.location) {
+        try {
+          await conversationPhotoStorage.remove(message.photo.location);
+        } catch (cleanupError) {
+          console.error('Could not remove a newly uploaded conversation photo after message failure:', cleanupError);
+        }
+      }
+      throw error;
+    }
     if (role === 'finder') context.notification.read = false;
-    saveItems(context.items);
-    await postgresStore.commitRequest();
+    try {
+      saveItems(context.items);
+      await postgresStore.commitRequest();
+    } catch (error) {
+      if (uploadedPhotoLocation) {
+        try {
+          await conversationPhotoStorage.remove(uploadedPhotoLocation);
+        } catch (cleanupError) {
+          console.error('Could not remove a conversation photo after its message failed to save:', cleanupError);
+        }
+      }
+      throw error;
+    }
+    recordAttempt(registeredConversationAttempts, senderKey, REGISTERED_CONVERSATION_MESSAGE_LIMIT);
     res.status(201).json(registeredConversationView(context));
   });
+}
+
+function uploadRegisteredConversationMessage(role) {
+  return [
+    authorizeRegisteredConversation(role),
+    (req, res, next) => {
+      const { conversation, notification } = req.registeredConversationContext;
+      if (conversation.status !== 'open') {
+        return res.status(409).json({ success: false, message: 'This conversation has been resolved.' });
+      }
+      const senderKey = `${notification.id}:${role}`;
+      if (isRateLimited(registeredConversationAttempts, senderKey, REGISTERED_CONVERSATION_MESSAGE_LIMIT)) {
+        return res.status(429).json({ success: false, message: 'Too many messages were sent. Please try again later.' });
+      }
+      next();
+    },
+    upload.single('photo'),
+    sendRegisteredConversationMessage(role),
+  ];
 }
 
 router.post(
   '/registered-conversations/:conversationId/messages',
   requireAuth,
-  sendRegisteredConversationMessage('owner')
+  ...uploadRegisteredConversationMessage('owner')
 );
-router.post('/registered-conversations/:conversationId/guest/messages', sendRegisteredConversationMessage('finder'));
+router.post(
+  '/registered-conversations/:conversationId/guest/messages',
+  ...uploadRegisteredConversationMessage('finder')
+);
 
 function confirmRegisteredConversation(role) {
   return registeredConversationHandler(role, async (context, req, res) => {
@@ -2534,7 +2712,7 @@ router.patch('/notifications/read', requireAuth, (req, res) => {
   res.json({ success: true, updatedCount });
 });
 
-router.delete('/notifications', requireAuth, (req, res) => {
+router.delete('/notifications', requireAuth, async (req, res) => {
   const notificationIds = req.body?.notificationIds;
   if (
     !Array.isArray(notificationIds) ||
@@ -2564,6 +2742,23 @@ router.delete('/notifications', requireAuth, (req, res) => {
   const claims = getClaims();
   const users = readJsonArray(USERS_FILE);
   let deletedCount = 0;
+
+  try {
+    for (const item of items) {
+      if (String(item.reportedBy) !== userId || !Array.isArray(item.notifications)) continue;
+      for (const notification of item.notifications) {
+        if (identities.has(`item:${item.id}:${notification.id}`)) {
+          await conversationPhotoStorage.removeFromConversation(notification.conversation);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Could not remove photos from a deleted finder conversation:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not delete the conversation photos. Please try again.',
+    });
+  }
 
   items.forEach((item) => {
     if (String(item.reportedBy) !== userId || !Array.isArray(item.notifications)) return;
@@ -2960,7 +3155,7 @@ router.post('/:id/activity', requireRole('admin'), (req, res) => {
 });
 
 // PATCH /api/items/bulk - Apply a validated action to selected items.
-router.patch('/bulk', requireRole('admin'), (req, res) => {
+router.patch('/bulk', requireRole('admin'), async (req, res) => {
   const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
   const action = req.body.action;
   if (!ids.length || ids.length > 100)
@@ -2995,6 +3190,15 @@ router.patch('/bulk', requireRole('admin'), (req, res) => {
     });
     saveItems(items);
   } else {
+    try {
+      for (const item of selected) await conversationPhotoStorage.removeFromItem(item);
+    } catch (error) {
+      console.error('Could not remove photos from items deleted by an administrator:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Could not delete the conversation photos. Please try again.',
+      });
+    }
     selected.forEach((item) => addItemActivity(item, req, 'Deleted', 'Bulk admin action.'));
     items = items.filter((item) => !ids.includes(String(item.id)));
     saveItems(items);
@@ -3132,6 +3336,16 @@ router.delete('/:id', requireAuth, async (req, res) => {
     return res.status(409).json({
       success: false,
       message: 'Someone reported finding this item. Please review that notification before deleting it.',
+    });
+  }
+
+  try {
+    await conversationPhotoStorage.removeFromItem(item);
+  } catch (error) {
+    console.error('Could not remove photos from a deleted item conversation:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not delete the conversation photos. Please try again.',
     });
   }
 

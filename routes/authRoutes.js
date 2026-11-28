@@ -18,6 +18,7 @@ const { sendVerificationCodeEmail, sendSignInNotificationEmail, sendPasswordRese
 const { readJsonArray, writeJsonArray } = require('../services/jsonStore');
 const postgresStore = require('../services/postgresStore');
 const supabaseStorage = require('../services/supabaseStorage');
+const conversationPhotoStorage = require('../services/conversationPhotoStorage');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { isRateLimited, recordAttempt } = require('../middleware/rateLimit');
 
@@ -872,9 +873,12 @@ function isAccountRemoved(userId) {
 //   Anonymised: found reports they posted (the owner must still be able to claim the
 //               item) and claims that were already decided (the school's record).
 // Returns the photos to remove from storage.
-function eraseStudentData(user) {
+async function eraseStudentData(user) {
   const userId = String(user.id);
   const items = readJsonArray(ITEMS_FILE);
+  for (const item of items) {
+    if (String(item.reportedBy) === userId) await conversationPhotoStorage.removeFromItem(item);
+  }
   const removedItemIds = new Set();
   const photos = [];
   const keptItems = items.filter((item) => {
@@ -973,7 +977,7 @@ router.post('/delete-account', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Your password is incorrect.' });
     }
 
-    const photos = eraseStudentData(user);
+    const photos = await eraseStudentData(user);
     users.splice(index, 1);
     saveUsers(users);
     removedAccountIds.add(String(user.id));
@@ -986,6 +990,7 @@ router.post('/delete-account', requireAuth, async (req, res) => {
       res.json({ success: true, message: 'Your account and personal data have been deleted.' });
     });
   } catch (error) {
+    console.error('Could not delete the account and its conversation photos:', error);
     res.status(500).json({ success: false, message: 'Could not delete the account. Please try again.' });
   }
 });
