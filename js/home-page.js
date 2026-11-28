@@ -3079,8 +3079,9 @@ function resetConversationPhotoSelection() {
   if (button) button.textContent = 'Photo';
 }
 
-function selectConversationPhoto() {
+function selectConversationPhoto(event) {
   if (!activeRegisteredFinderConversation) return;
+  if (event?.type === 'click') return;
   document.getElementById('claimThreadPhotoInput').click();
 }
 
@@ -3105,6 +3106,10 @@ function handleConversationPhotoSelection() {
 function removeConversationPhotoSelection() {
   resetConversationPhotoSelection();
 }
+
+window.selectConversationPhoto = selectConversationPhoto;
+window.handleConversationPhotoSelection = handleConversationPhotoSelection;
+window.removeConversationPhotoSelection = removeConversationPhotoSelection;
 
 function hydrateRegisteredConversationPhotos() {
   const conversation = activeRegisteredFinderConversation;

@@ -1920,14 +1920,18 @@
           <div class="thread-messages" id="claimThreadBody" aria-live="polite"></div>
 
           <form class="thread-compose" data-submit="sendClaimThreadMessage">
-            <button
-              type="button"
+            <label
               class="btn btn-outline btn-compact thread-photo-button"
               id="claimThreadPhotoButton"
+              for="claimThreadPhotoInput"
+              role="button"
+              tabindex="0"
+              data-activate
               data-action="selectConversationPhoto"
+              data-args='["$event"]'
               aria-label="Attach a photo"
               hidden
-            >Photo</button>
+            >Photo</label>
             <input
               type="file"
               id="claimThreadPhotoInput"

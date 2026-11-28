@@ -1496,6 +1496,11 @@ test('finder QR landing URL serves the app for the anonymous finder screen', asy
   assert.match(html, /id="anonymousFinderModal"/);
   assert.match(html, /id="finderCopyConversationLinkBtn"/);
   assert.match(html, /id="finderOpenConversationBtn"/);
+  assert.match(
+    html,
+    /<label\s+class="btn btn-outline btn-compact thread-photo-button"[\s\S]*?for="claimThreadPhotoInput"[\s\S]*?data-action="selectConversationPhoto"/
+  );
+  assert.match(html, /<input\s+type="file"\s+id="claimThreadPhotoInput"/);
   assert.match(html, /id="confirmItemReturnedModal"/);
   assert.match(html, /modal-card--success modal-card--center confirm-item-returned-card/);
   assert.match(html, /id="confirmItemReturnedTitle"/);
@@ -1515,6 +1520,7 @@ test('finder QR landing URL serves the app for the anonymous finder screen', asy
   assert.match(script, /btn-delete-conversation/);
   assert.match(script, /deleteRegisteredConversationNotification/);
   assert.match(script, /deleteClaimConversationNotification/);
+  assert.match(script, /window\.selectConversationPhoto = selectConversationPhoto;/);
 });
 
 test('N is listed as the shortcut for opening notifications', () => {
