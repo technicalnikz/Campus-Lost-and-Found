@@ -966,6 +966,61 @@
     </div>
 
     <!-- DELETE CONFIRMATION MODAL -->
+    <!-- REPORT A LISTING (community flag). Hidden automatically once several students report it. -->
+    <div class="slip-overlay" id="flagListingModal" data-close="closeFlagListingModal">
+      <div class="modal-card modal-card--md" role="dialog" aria-modal="true" aria-labelledby="flagListingTitle">
+        <div class="modal-header">
+          <div>
+            <h2 class="modal-heading modal-heading--flush" id="flagListingTitle">Report this listing</h2>
+            <p class="modal-subtitle" id="flagListingItem"></p>
+          </div>
+          <button type="button" class="modal-close" data-action="closeFlagListingModal" aria-label="Close">
+            &times;
+          </button>
+        </div>
+        <form id="flagListingForm" data-submit="submitFlagListing" novalidate>
+          <fieldset class="flag-reasons">
+            <legend>What's wrong with it?</legend>
+            <label class="flag-reason">
+              <input type="radio" name="flagReason" value="scam" />
+              <span
+                ><strong>Fake post or scam attempt</strong
+                ><small>Asks for money or personal info, or tries to lure someone to a meetup</small></span
+              >
+            </label>
+            <label class="flag-reason">
+              <input type="radio" name="flagReason" value="spam" />
+              <span><strong>Spam</strong><small>Ads, jokes, or not a real lost or found item</small></span>
+            </label>
+            <label class="flag-reason">
+              <input type="radio" name="flagReason" value="duplicate" />
+              <span><strong>Duplicate</strong><small>The same item is already posted</small></span>
+            </label>
+            <label class="flag-reason">
+              <input type="radio" name="flagReason" value="inappropriate" />
+              <span><strong>Inappropriate</strong><small>Offensive words or photos</small></span>
+            </label>
+            <label class="flag-reason">
+              <input type="radio" name="flagReason" value="other" />
+              <span><strong>Something else</strong></span>
+            </label>
+          </fieldset>
+          <div class="input-field modal-field">
+            <label for="flagListingNote">Add a note <small>(optional)</small></label>
+            <textarea id="flagListingNote" rows="2" maxlength="300"></textarea>
+          </div>
+          <p class="flag-listing-privacy">
+            The poster won't see who reported it. Listings reported by several students are hidden automatically.
+          </p>
+          <p class="modal-alert" id="flagListingError" role="alert" hidden></p>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-outline btn-compact" data-action="closeFlagListingModal">Cancel</button>
+            <button type="submit" class="btn btn-danger btn-compact" id="flagListingSubmitBtn">Send report</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
     <!-- EDIT MY REPORT (My Reports → Edit). Peer-to-peer: saves straight away. -->
     <div class="slip-overlay" id="editReportModal" data-close="closeEditReportModal">
       <div class="modal-card modal-card--md" role="dialog" aria-modal="true" aria-labelledby="editReportTitle">

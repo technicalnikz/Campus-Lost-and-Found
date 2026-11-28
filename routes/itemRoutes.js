@@ -292,6 +292,30 @@ const finderAlertSenders = new Map();
 const finderAlertItems = new Map();
 const assistantAttempts = new Map();
 
+// ── Community flags ("Report this listing") ──
+// Peer-to-peer, so students are the safeguard: once enough different accounts flag a
+// listing it is hidden automatically. One flag per account per listing, plus the same
+// per-account rate limiter used elsewhere so one person cannot flag through the feed.
+const LISTING_FLAG_REASONS = ['scam', 'spam', 'duplicate', 'inappropriate', 'other'];
+// Configurable per deployment (e.g. raise it if honest posts get brigaded); minimum 2,
+// so a single account can never hide a listing on its own.
+const LISTING_FLAG_HIDE_THRESHOLD = Math.max(2, Number.parseInt(process.env.LISTING_FLAG_HIDE_THRESHOLD, 10) || 3);
+const LISTING_FLAG_ACCOUNT_LIMIT = { max: 10, windowMs: HOUR_MS };
+const listingFlagAttempts = new Map();
+
+function listingFlags(item) {
+  return Array.isArray(item?.flags) ? item.flags : [];
+}
+function isListingHidden(item) {
+  return Boolean(item?.hiddenByFlags);
+}
+// Who flagged a listing is never sent to its poster (or to anyone else).
+function withoutFlagIdentities(item) {
+  if (!item || !('flags' in item)) return item;
+  const { flags, ...rest } = item;
+  return rest;
+}
+
 // Reference codes end in random characters, so a code is never handed out twice, even
 // after the item that had it is deleted (an old QR sticker must not reach a new owner).
 // Letters and digits that are easy to confuse (0/O, 1/I/L) are left out.
@@ -672,10 +696,12 @@ function isStrongPotentialMatch(meta) {
 // the pair for background scoring and falls back to the heuristic result for this request -
 // the AI's answer is picked up on a later look rather than blocking this one.
 function findMatches(item, allItems) {
-  if (isItemClaimed(item)) return [];
+  if (isItemClaimed(item) || isListingHidden(item)) return [];
   const targetType = item.type === 'lost' ? 'found' : 'lost';
+  // Hidden listings are never offered as a "Potential Match" (a common lure).
   const candidates = allItems.filter(
-    (other) => other.id !== item.id && other.type === targetType && !isItemClaimed(other)
+    (other) =>
+      other.id !== item.id && other.type === targetType && !isItemClaimed(other) && !isListingHidden(other)
   );
 
   return candidates
@@ -762,7 +788,9 @@ function linkMatchedItems(lostItem, foundItem, matchedAt) {
 // lists publicly: private registered belongings and archived reports are left out, and
 // Lost/Found count only items that have not been claimed yet.
 router.get('/stats', (req, res) => {
-  const items = getItems().filter((i) => i.type !== 'registered' && i.status !== 'archived');
+  const items = getItems().filter(
+    (i) => i.type !== 'registered' && i.status !== 'archived' && !isListingHidden(i)
+  );
   const open = items.filter((i) => !isItemClaimed(i));
 
   res.json({
@@ -1607,8 +1635,11 @@ router.get('/', (req, res) => {
     );
   } else {
     // Public feed strictly excludes private preventive belongings
+    // Hidden listings leave every public view (all, lost, found, claimed, search, office
+    // filter) before filtering and pagination, so result counts and pages stay right.
+    const isAdmin = req.session?.user?.role === 'admin';
     items = items.filter(
-      (i) => i.type !== 'registered' && (req.session?.user?.role === 'admin' || i.status !== 'archived')
+      (i) => i.type !== 'registered' && (isAdmin || (i.status !== 'archived' && !isListingHidden(i)))
     );
   }
 
@@ -1665,9 +1696,10 @@ router.get('/', (req, res) => {
       match?.type === 'lost' &&
       String(match.reportedBy) === String(user.id)
     );
+    const viewerFlagged = Boolean(user && listingFlags(item).some((flag) => String(flag.userId) === String(user.id)));
     return canViewPrivateFields
       ? {
-          ...item,
+          ...withoutFlagIdentities(item),
           photo: resolvePhotoUrl(item),
           canResolve: true,
           canRequestClaim,
@@ -1679,14 +1711,19 @@ router.get('/', (req, res) => {
             alertCount: notifications.length,
             unreadAlertCount: notifications.filter((notification) => !notification.read).length,
             matchCount: matches.length,
+            hidden: isListingHidden(item),
+            flagCount: new Set(listingFlags(item).map((flag) => String(flag.userId))).size,
           },
         }
-      : publicItemView(
-          item,
-          match,
-          Boolean(user && (user.role === 'admin' || String(item.reportedBy) === String(user.id))),
-          canRequestClaim
-        );
+      : {
+          ...publicItemView(
+            item,
+            match,
+            Boolean(user && (user.role === 'admin' || String(item.reportedBy) === String(user.id))),
+            canRequestClaim
+          ),
+          viewerFlagged,
+        };
   });
 
   res.json({
@@ -1707,6 +1744,9 @@ router.get('/qr-lookup/:refCode', (req, res) => {
   }
 
   const isOwnReport = isReportOwner(item, req.session?.user);
+  if (isListingHidden(item) && !isOwnReport) {
+    return res.status(404).json({ success: false, message: 'This listing is no longer available.' });
+  }
   const notifications = Array.isArray(item.notifications) ? item.notifications : [];
 
   // Strictly sanitized public payload — NEVER return owner phone, email, or social media!
@@ -1862,7 +1902,8 @@ router.post('/anonymous-notify', async (req, res) => {
 
     const item = items[itemIndex];
     const isClaimed = Boolean(item.claimed || item.status === 'claimed');
-    const canReceiveFinderAlert = item.type === 'registered' || (['lost', 'found'].includes(item.type) && !isClaimed);
+    const canReceiveFinderAlert =
+      item.type === 'registered' || (['lost', 'found'].includes(item.type) && !isClaimed && !isListingHidden(item));
     if (!canReceiveFinderAlert) {
       return res.status(404).json({ success: false, message: 'This item can no longer receive finder alerts.' });
     }
@@ -2857,7 +2898,7 @@ router.get('/:id', (req, res) => {
   const item = items.find((i) => String(i.id) === String(req.params.id));
   const user = req.session?.user;
   const canViewPrivateFields = user && (user.role === 'admin' || (item && String(item.reportedBy) === String(user.id)));
-  if (!item || (item.type === 'registered' && !canViewPrivateFields)) {
+  if (!item || ((item.type === 'registered' || isListingHidden(item)) && !canViewPrivateFields)) {
     return res.status(404).json({ success: false, message: 'Item not found.' });
   }
 
@@ -2869,7 +2910,7 @@ router.get('/:id', (req, res) => {
   res.json({
     success: true,
     item: {
-      ...item,
+      ...withoutFlagIdentities(item),
       photo: resolvePhotoUrl(item),
       potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
     },
@@ -2895,7 +2936,7 @@ router.post('/:id/claim-requests', requireAuth, async (req, res) => {
 
   const items = getItems();
   const item = items.find((entry) => String(entry.id) === String(req.params.id));
-  if (!item || item.type !== 'found' || item.claimed) {
+  if (!item || item.type !== 'found' || item.claimed || isListingHidden(item)) {
     return res.status(404).json({ success: false, message: 'Found item is no longer available for a claim.' });
   }
 
@@ -3265,7 +3306,7 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
     item.claimantProof = null;
     addItemActivity(item, req, 'Restored to active', 'Item status restored by moderator.');
     saveItems(items);
-    return res.json({ success: true, message: 'Item restored to active status.', item });
+    return res.json({ success: true, message: 'Item restored to active status.', item: withoutFlagIdentities(item) });
   }
 
   // Claiming item
@@ -3293,7 +3334,80 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
   res.json({
     success: true,
     message: `Item ${item.refCode} marked as claimed.`,
-    item,
+    item: withoutFlagIdentities(item),
+  });
+});
+
+// POST /api/items/:id/flags - A signed-in student reports someone else's lost/found
+// listing. Distinct accounts are counted; at LISTING_FLAG_HIDE_THRESHOLD the listing is
+// hidden from the feed, stats, matching, item/QR lookups, finder alerts and claims.
+// The poster still sees it in My Reports. Flagger identities are never sent to anyone.
+router.post('/:id/flags', requireAuth, async (req, res) => {
+  const user = req.session.user;
+  const reason = String(req.body?.reason || '').trim();
+  const note = sanitizeString(req.body?.note || '');
+  if (!LISTING_FLAG_REASONS.includes(reason)) {
+    return res.status(400).json({ success: false, message: 'Choose why you are reporting this listing.' });
+  }
+  if (note.length > 300) {
+    return res.status(400).json({ success: false, message: 'Keep the note under 300 characters.' });
+  }
+
+  const items = getItems();
+  const item = items.find((entry) => String(entry.id) === String(req.params.id));
+  if (!item || !['lost', 'found'].includes(item.type)) {
+    return res.status(404).json({ success: false, message: 'Listing not found.' });
+  }
+  if (String(item.reportedBy) === String(user.id)) {
+    return res
+      .status(403)
+      .json({ success: false, message: 'You cannot report your own listing. Edit or delete it instead.' });
+  }
+  // Already flagged by this account: a friendly no-op. Not counted again, and it does
+  // not use up the account's rate limit.
+  if (listingFlags(item).some((flag) => String(flag.userId) === String(user.id))) {
+    return res.json({
+      success: true,
+      alreadyFlagged: true,
+      hidden: isListingHidden(item),
+      message: 'You already reported this listing. Thank you.',
+    });
+  }
+  const limitKey = `account:${user.id}`;
+  if (isRateLimited(listingFlagAttempts, limitKey, LISTING_FLAG_ACCOUNT_LIMIT)) {
+    return res
+      .status(429)
+      .json({ success: false, message: 'You have reported a lot of listings recently. Please try again later.' });
+  }
+
+  item.flags = [
+    ...listingFlags(item),
+    { id: `flag-${crypto.randomUUID()}`, userId: String(user.id), reason, note, createdAt: new Date().toISOString() },
+  ];
+  recordAttempt(listingFlagAttempts, limitKey, LISTING_FLAG_ACCOUNT_LIMIT);
+
+  const distinctFlaggers = new Set(item.flags.map((flag) => String(flag.userId))).size;
+  const justHidden = !isListingHidden(item) && distinctFlaggers >= LISTING_FLAG_HIDE_THRESHOLD;
+  if (justHidden) {
+    item.hiddenByFlags = true;
+    item.hiddenAt = new Date().toISOString();
+    // Logged as the community, not as the account that crossed the threshold.
+    addItemActivity(
+      item,
+      { session: { user: { id: 'community', fullName: 'Community reports', role: 'system' } } },
+      'Hidden after community reports',
+      `Reported by ${distinctFlaggers} students.`
+    );
+  }
+  saveItems(items);
+  await postgresStore.commitRequest();
+
+  res.status(201).json({
+    success: true,
+    hidden: isListingHidden(item),
+    message: justHidden
+      ? 'Thanks. Enough students reported this listing, so it is now hidden.'
+      : 'Thanks. Your report was recorded, and the poster will not see who sent it.',
   });
 });
 
@@ -3340,7 +3454,11 @@ router.patch('/:id', requireAuth, async (req, res) => {
     saveItems(items);
     await postgresStore.commitRequest();
   }
-  res.json({ success: true, message: changed.length ? 'Report updated.' : 'No changes to save.', item });
+  res.json({
+    success: true,
+    message: changed.length ? 'Report updated.' : 'No changes to save.',
+    item: withoutFlagIdentities(item),
+  });
 });
 
 // PATCH /api/items/:id/registered - Update a student's registered belonging.

@@ -905,7 +905,15 @@ function renderItemsGrid(items) {
         : '';
       // My Reports swaps the badge + Remove button for the owner panel below.
       const isMyReportsView = currentFilter === 'mine' && Boolean(item.ownerSummary);
-      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
+      // Signed-in students can report someone else's lost/found listing (community flags).
+      // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
+      const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
+      const flagBtnHtml = canFlag
+        ? item.viewerFlagged
+          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing">⚑ Reported</button>'
+          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}">⚑ Report</button>`
+        : '';
+      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml + flagBtnHtml;
       const ownerPanelHtml = isMyReportsView ? myReportPanelHtml(item) : '';
 
       const photoUrl = getItemPhotoUrl(item);
@@ -981,14 +989,17 @@ function myReportPanelHtml(item) {
   const summary = item.ownerSummary || {};
   const claimed = isItemClaimed(item);
   const archived = item.status === 'archived';
-  const state = claimed ? 'returned' : archived ? 'archived' : item.type;
+  const hidden = Boolean(summary.hidden);
+  const state = claimed ? 'returned' : hidden ? 'hidden' : archived ? 'archived' : item.type;
   const statusText = claimed
     ? 'Returned — this report is closed'
-    : archived
-      ? 'Archived — hidden from the campus listing'
-      : item.type === 'lost'
-        ? 'Still looking — visible to finders'
-        : 'Waiting for the owner to claim it';
+    : hidden
+      ? 'Hidden after reports from several students — not shown on campus listings'
+      : archived
+        ? 'Archived — hidden from the campus listing'
+        : item.type === 'lost'
+          ? 'Still looking — visible to finders'
+          : 'Waiting for the owner to claim it';
 
   const alerts = Number(summary.alertCount) || 0;
   const unread = Number(summary.unreadAlertCount) || 0;
@@ -1103,6 +1114,70 @@ async function submitEditReport(event) {
     error.hidden = false;
     save.disabled = false;
     save.textContent = 'Save changes';
+  }
+}
+
+// ── Report a listing (community flags) ─────────────────────────────────────
+let flaggingItemId = null;
+
+function openFlagListingModal(id) {
+  if (!currentUser) {
+    document.getElementById('authRequiredModal')?.classList.add('open');
+    return;
+  }
+  const item = loadedItems.find((entry) => String(entry.id) === String(id));
+  if (!item) return;
+  flaggingItemId = item.id;
+  document.getElementById('flagListingItem').textContent = `${item.title}${item.refCode ? ` · ${item.refCode}` : ''}`;
+  document.getElementById('flagListingForm').reset();
+  const error = document.getElementById('flagListingError');
+  error.hidden = true;
+  error.textContent = '';
+  const submit = document.getElementById('flagListingSubmitBtn');
+  submit.disabled = false;
+  submit.textContent = 'Send report';
+  document.getElementById('flagListingModal').classList.add('open');
+}
+
+function closeFlagListingModal() {
+  document.getElementById('flagListingModal').classList.remove('open');
+  flaggingItemId = null;
+}
+
+async function submitFlagListing(event) {
+  event.preventDefault();
+  if (!flaggingItemId) return;
+  const submit = document.getElementById('flagListingSubmitBtn');
+  const error = document.getElementById('flagListingError');
+  const reason = document.querySelector('input[name="flagReason"]:checked')?.value;
+  if (!reason) {
+    error.textContent = 'Choose what is wrong with this listing.';
+    error.hidden = false;
+    return;
+  }
+  if (submit.disabled) return;
+  submit.disabled = true;
+  submit.textContent = 'Sending…';
+  error.hidden = true;
+  try {
+    const res = await fetch(`/api/items/${encodeURIComponent(flaggingItemId)}/flags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason, note: document.getElementById('flagListingNote').value.trim() }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || 'Could not send your report.');
+    closeFlagListingModal();
+    showToast(data.message);
+    // Re-render on the same page: the card now says "Reported", or is gone if hidden
+    // (renderItemsGrid steps back a page if that page is now empty).
+    fetchAndRenderItems({ keepPage: true });
+    if (data.hidden) fetchStats();
+  } catch (err) {
+    error.textContent = err.message || 'Could not send your report.';
+    error.hidden = false;
+    submit.disabled = false;
+    submit.textContent = 'Send report';
   }
 }
 

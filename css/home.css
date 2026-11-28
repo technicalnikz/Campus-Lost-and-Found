@@ -1775,3 +1775,112 @@ button.my-report-signal:focus-visible {
 .edit-report-ref {
   white-space: nowrap;
 }
+
+/* ── Report a listing (community flags) ── */
+/* Muted on purpose: a rare action that should not compete with the card. */
+:root .listing-card .listing-actions .listing-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  margin-left: auto;
+  border-color: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+:root .listing-card .listing-actions .listing-flag-btn:not(:disabled):hover {
+  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.35));
+  color: var(--badge-lost-fg, #f87171);
+}
+:root .listing-card .listing-actions .listing-flag-btn:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+:root .listing-card .listing-actions .listing-flag-btn:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.flag-reasons {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  border: 0;
+}
+.flag-reasons legend {
+  margin-bottom: 0.5rem;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+/* The reason rows are labels, so the general popup label style (blue, bold,
+   inline-block, !important colours in both themes) would apply; scoped back here. */
+:root[data-theme] #flagListingModal label.flag-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--well-border, var(--border));
+  border-radius: 12px;
+  background: var(--well-bg, transparent);
+  color: var(--text-main) !important;
+  font-size: 0.875rem;
+  font-weight: 400 !important;
+  letter-spacing: 0;
+  line-height: 1.35;
+  cursor: pointer;
+}
+:root[data-theme] #flagListingModal label.flag-reason:has(input:checked) {
+  border-color: var(--blue-main);
+  box-shadow: 0 0 0 1px var(--blue-main);
+}
+:root #flagListingModal .flag-reason input[type='radio'] {
+  flex: none;
+  width: 1.1rem !important;
+  min-width: 0;
+  height: 1.1rem !important;
+  min-height: 0;
+  margin: 0.1rem 0 0;
+  padding: 0;
+  box-shadow: none;
+  accent-color: var(--blue-main);
+}
+.flag-reason > span {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+:root[data-theme] #flagListingModal .flag-reason strong {
+  color: var(--text-main);
+  font-weight: 700;
+}
+.flag-reason small {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.flag-listing-privacy {
+  margin: 0 0 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+/* Hidden reports in My Reports; long status lines keep the dot by the first line. */
+.my-report-status--hidden .my-report-dot {
+  background: var(--badge-lost-fg, #ef4444);
+}
+.my-report-status {
+  align-items: flex-start;
+}
+.my-report-dot {
+  margin-top: 0.38em;
+}
+@media (max-width: 599px) {
+  :root .listing-card .listing-actions .listing-flag-btn {
+    min-height: 2.5rem;
+    padding-inline: 0.6rem;
+  }
+}

@@ -147,6 +147,7 @@ test.before(async () => {
     fixtureUser('admin-test', 'admin@cspc.edu.ph', adminPassword, 'admin'),
     fixtureUser('student-test', 'student@my.cspc.edu.ph', studentPassword, 'student'),
     fixtureUser('match-student-test', 'match.student@my.cspc.edu.ph', studentPassword, 'student'),
+    fixtureUser('flag-student-test', 'flag.student@my.cspc.edu.ph', studentPassword, 'student'),
   ];
   fs.writeFileSync(path.join(dataDir, 'users.json'), JSON.stringify(users));
   fs.writeFileSync(
@@ -2891,4 +2892,73 @@ test('a student can edit their own open lost/found report, with the same limits 
   claimed.status = 'claimed';
   fs.writeFileSync(itemsPath, JSON.stringify(claimedItems));
   assert.equal((await send(ownerCookie, edit)).status, 409, 'a returned report is reopened before editing');
+});
+
+test('students flag a listing once each; it hides from every public view at the threshold of distinct accounts', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const target = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  Object.assign(target, { status: 'active', claimed: false, flags: [], hiddenByFlags: false });
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const flaggers = [
+    await login('match.student@my.cspc.edu.ph', studentPassword),
+    await login('flag.student@my.cspc.edu.ph', studentPassword),
+    await login('admin@cspc.edu.ph', adminPassword),
+  ];
+  const flag = (cookie, body = { reason: 'scam' }) =>
+    fetch(`${baseUrl}/api/items/${target.id}/flags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+  const feed = async (cookie, query = '') =>
+    (await (await fetch(`${baseUrl}/api/items${query}`, { headers: cookie ? { Cookie: cookie } : {} })).json()).items;
+  const feedHas = async (cookie, query) => (await feed(cookie, query)).some((item) => item.id === target.id);
+
+  assert.equal((await flag(null)).status, 401, 'guests cannot flag');
+  assert.equal((await flag(ownerCookie)).status, 403, 'nobody flags their own listing');
+  assert.equal((await flag(flaggers[0], { reason: 'not-a-reason' })).status, 400);
+  assert.equal((await flag(flaggers[0], { reason: 'spam', note: 'x'.repeat(301) })).status, 400);
+
+  assert.equal((await flag(flaggers[0])).status, 201);
+  const repeat = await flag(flaggers[0], { reason: 'duplicate' });
+  assert.equal(repeat.status, 200);
+  assert.equal((await repeat.json()).alreadyFlagged, true, 'a repeat flag from the same account is not counted');
+  assert.equal(await feedHas(flaggers[1]), true, 'one account cannot hide a listing');
+
+  const viewerItem = (await feed(flaggers[0])).find((item) => item.id === target.id);
+  assert.equal(viewerItem.viewerFlagged, true, 'the card can show "Reported" to the student who flagged it');
+  assert.equal(Object.hasOwn(viewerItem, 'flags'), false, 'flag records never reach other students');
+
+  assert.equal((await flag(flaggers[1], { reason: 'scam', note: 'Asked for GCash first' })).status, 201);
+  const third = await flag(flaggers[2], { reason: 'duplicate' });
+  assert.equal((await third.json()).hidden, true);
+
+  for (const query of ['', '?type=lost', '?status=active', `?search=${encodeURIComponent(target.title)}`]) {
+    assert.equal(await feedHas(null, query), false, `hidden from guests (${query || 'all'})`);
+    assert.equal(await feedHas(flaggers[1], query), false, `hidden from students (${query || 'all'})`);
+  }
+  assert.equal((await fetch(`${baseUrl}/api/items/${target.id}`)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/items/qr-lookup/${target.refCode}`)).status, 404);
+  const alert = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refCode: target.refCode, message: 'Found it' }),
+  });
+  assert.equal(alert.status, 404, 'a hidden listing cannot be used to reach the poster');
+
+  const mine = (await feed(ownerCookie, '?type=mine')).find((item) => item.id === target.id);
+  assert.ok(mine, 'the poster still sees it in My Reports');
+  assert.equal(mine.ownerSummary.hidden, true);
+  assert.equal(mine.ownerSummary.flagCount, 3);
+  assert.equal(Object.hasOwn(mine, 'flags'), false, 'the poster never learns who flagged it');
+
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === target.id);
+  assert.equal(new Set(stored.flags.map((entry) => entry.userId)).size, 3, 'one stored flag per account');
+  const hideLog = stored.activityLog.find((entry) => entry.action === 'Hidden after community reports');
+  assert.equal(hideLog.actorId, 'community', 'the activity log does not name the last flagger');
 });
