@@ -4532,7 +4532,6 @@ function openAppReviewModal(pending) {
   appReviewPending = pending;
   appReviewRating = 0;
   appReviewTags = new Set();
-  document.getElementById('appReviewItemTitle').textContent = pending.itemTitle || 'Your item';
   document.getElementById('appReviewComment').value = '';
   document.getElementById('appReviewError').style.display = 'none';
   document.querySelectorAll('#appReviewTags .review-tag').forEach((btn) => btn.classList.remove('is-active'));

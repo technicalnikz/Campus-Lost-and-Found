@@ -359,11 +359,16 @@ function saveReviews(reviews) {
 // path that marks an item claimed (mutual confirmation, admin approval, bulk actions,
 // a reporter's own "mark as claimed") without hard-coding each one separately.
 function reviewEligibleRole(item, claims, userId) {
-  if (String(item.reportedBy) === userId) return 'reporter';
-  const claimed = claims.some(
-    (claim) =>
-      String(claim.itemId) === String(item.id) && claim.status === 'approved' && String(claim.claimantId) === userId
-  );
+  const itemClaims = claims.filter((claim) => String(claim.itemId) === String(item.id));
+  if (String(item.reportedBy) === userId) {
+    // A claim can still be under negotiation (pending) even after the reporter's own
+    // "mark as claimed" shortcut flips item.status - don't prompt for a review until
+    // that claim is actually resolved (approved or rejected), i.e. the other party has
+    // had their chance to confirm the handover.
+    const hasUnresolvedClaim = itemClaims.some((claim) => claim.status === 'pending');
+    return hasUnresolvedClaim ? null : 'reporter';
+  }
+  const claimed = itemClaims.some((claim) => claim.status === 'approved' && String(claim.claimantId) === userId);
   return claimed ? 'claimant' : null;
 }
 
