@@ -281,6 +281,9 @@ async function saveUploadedImage(file) {
 const HOUR_MS = 60 * 60 * 1000;
 const GUEST_REPORT_LIMIT = { max: 20, windowMs: HOUR_MS };
 const ACCOUNT_REPORT_LIMIT = { max: 30, windowMs: HOUR_MS };
+// Edits re-run matching (which can email other students), so they are capped too.
+const ACCOUNT_REPORT_EDIT_LIMIT = { max: 30, windowMs: HOUR_MS };
+const reportEditAttempts = new Map();
 const FINDER_ALERT_SENDER_LIMIT = { max: 30, windowMs: HOUR_MS };
 const FINDER_ALERT_ITEM_LIMIT = { max: 6, windowMs: HOUR_MS };
 // The assistant is capped more tightly than reports: each call can reach a paid AI API, so a
@@ -358,6 +361,8 @@ function publicItemView(item, potentialMatch = null, canResolve = false, canRequ
     photo: resolvePhotoUrl(item),
     date: item.date,
     createdAt: item.createdAt,
+    // Lets clients refresh a cached photo after the poster replaces it.
+    updatedAt: item.updatedAt || null,
     status: item.status,
     claimed: Boolean(item.claimed),
     claimedAt: item.claimedAt || null,
@@ -3039,6 +3044,54 @@ router.post('/:id/claim-requests', requireAuth, async (req, res) => {
 });
 
 // POST /api/items - Create item report
+// Links every current match of `item` on both reports and queues a possible-match alert
+// for each lost-item owner. addMatchLink and createMatchNotification are idempotent
+// (one link and one alert per pair, ever), so running this again after an edit only
+// alerts about matches that are new. Mutates `items`; the caller saves them.
+function linkAndQueueMatchAlerts(item, items) {
+  const matches = findMatches(item, items);
+  const matchedAt = new Date().toISOString();
+  const users = readJsonArray(USERS_FILE);
+  const alerts = [];
+  for (const matchedItem of matches) {
+    const lostItem = item.type === 'lost' ? item : matchedItem;
+    const foundItem = item.type === 'found' ? item : matchedItem;
+    linkMatchedItems(lostItem, foundItem, matchedAt);
+    const student = getStudentReporter(lostItem, users);
+    if (student && createMatchNotification(lostItem, foundItem)) alerts.push({ student, lostItem, foundItem });
+  }
+  return { matches, alerts };
+}
+
+// Sends the queued alerts by email and Messenger. Call after saving, so a failed email
+// never loses the in-app notification.
+async function deliverMatchAlerts(alerts) {
+  for (const { student, lostItem, foundItem } of alerts) {
+    try {
+      await sendPossibleMatchEmail(student, lostItem, foundItem);
+    } catch (error) {
+      console.error('Possible-match notification email could not be sent:', error.message);
+    }
+    if (student.messengerPsid) {
+      messenger
+        .sendMessengerText(
+          student.messengerPsid,
+          `A found item may match your lost-item report "${lostItem.title}". Sign in to Back2You to review the possible match (${foundItem.title}, ${foundItem.refCode}).`
+        )
+        .catch((error) => console.error('Possible-match Messenger alert could not be sent:', error.message));
+    }
+  }
+}
+
+// Removes a report photo from wherever it is stored (local uploads or Supabase).
+async function deleteStoredItemPhoto(photo) {
+  if (typeof photo !== 'string' || !photo) return;
+  if (photo.startsWith('/uploads/')) {
+    fs.rmSync(path.join(UPLOADS_DIR, path.basename(photo)), { force: true });
+  }
+  if (supabaseStorage.objectKey(photo)) await supabaseStorage.deleteImage(photo);
+}
+
 router.post('/', upload.single('photo'), postgresStore.requestMiddleware(), validateItemReport, async (req, res) => {
   try {
     const items = getItems();
@@ -3137,45 +3190,13 @@ router.post('/', upload.single('photo'), postgresStore.requestMiddleware(), vali
     };
 
     items.unshift(newItem);
-    const matches = findMatches(newItem, items);
+    const { matches, alerts } = linkAndQueueMatchAlerts(newItem, items);
     const match = matches[0] || null;
-    const matchedAt = new Date().toISOString();
-    const emailNotifications = [];
-    const users = readJsonArray(USERS_FILE);
-
-    for (const matchedItem of matches) {
-      const lostItem = newItem.type === 'lost' ? newItem : matchedItem;
-      const foundItem = newItem.type === 'found' ? newItem : matchedItem;
-      linkMatchedItems(lostItem, foundItem, matchedAt);
-
-      const student = getStudentReporter(lostItem, users);
-      if (student) {
-        const notification = createMatchNotification(lostItem, foundItem);
-        if (notification) {
-          emailNotifications.push({ student, lostItem, foundItem });
-        }
-      }
-    }
 
     saveItems(items);
     recordAttempt(reportAttempts, reporterKey, reportLimit);
     await postgresStore.commitRequest();
-
-    for (const { student, lostItem, foundItem } of emailNotifications) {
-      try {
-        await sendPossibleMatchEmail(student, lostItem, foundItem);
-      } catch (error) {
-        console.error('Possible-match notification email could not be sent:', error.message);
-      }
-      if (student.messengerPsid) {
-        messenger
-          .sendMessengerText(
-            student.messengerPsid,
-            `A found item may match your lost-item report "${lostItem.title}". Sign in to Back2You to review the possible match (${foundItem.title}, ${foundItem.refCode}).`
-          )
-          .catch((error) => console.error('Possible-match Messenger alert could not be sent:', error.message));
-      }
-    }
+    await deliverMatchAlerts(alerts);
 
     const responseItem = { ...newItem };
     delete responseItem.submissionKey;
@@ -3411,54 +3432,107 @@ router.post('/:id/flags', requireAuth, async (req, res) => {
   });
 });
 
-// PATCH /api/items/:id - The reporter edits their own lost/found report. Same limits as
-// posting one. Peer-to-peer: no approval step. Matches are computed live from the saved
-// fields, so the edited report is re-matched on the next listing load.
-router.patch('/:id', requireAuth, async (req, res) => {
-  const items = getItems();
-  const item = items.find((entry) => String(entry.id) === String(req.params.id));
-  if (!item || !['lost', 'found'].includes(item.type)) {
-    return res.status(404).json({ success: false, message: 'Report not found.' });
-  }
-  if (String(item.reportedBy) !== String(req.session.user.id)) {
-    return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
-  }
-  if (isItemClaimed(item)) {
-    return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
-  }
+// PATCH /api/items/:id - The reporter edits their own lost/found report in place.
+// Identity never changes: id, reference code (so the printed QR sticker keeps working),
+// type, reporter, created date, finder alerts, conversations, claims and existing match
+// links all stay on the same record. Only the editable fields below are replaced. After
+// saving, matching re-runs on the new details: newly matched lost-item owners get the
+// usual possible-match alert; pairs that were already alerted are not alerted again.
+// Accepts multipart (with an optional "photo" file, or removePhoto=true) or JSON.
+router.patch('/:id', requireAuth, upload.single('photo'), async (req, res) => {
+  try {
+    const items = getItems();
+    const item = items.find((entry) => String(entry.id) === String(req.params.id));
+    if (!item || !['lost', 'found'].includes(item.type)) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+    if (String(item.reportedBy) !== String(req.session.user.id)) {
+      return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
+    }
+    if (isItemClaimed(item)) {
+      return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
+    }
 
-  const body = req.body || {};
-  const title = sanitizeString(body.title);
-  const category = sanitizeString(body.category);
-  const location = sanitizeString(body.location);
-  const desc = sanitizeString(body.desc);
-  const locationDetails = sanitizeString(body.locationDetails || '');
-  const verification = sanitizeString(body.verification || '');
-  const errors = [];
-  if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
-  if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
-  if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
-  if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
-  if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
-  if (errors.length) {
-    return res.status(400).json({ success: false, message: errors[0], errors });
-  }
+    const body = req.body || {};
+    const title = sanitizeString(body.title);
+    const category = sanitizeString(body.category);
+    const location = sanitizeString(body.location);
+    const desc = sanitizeString(body.desc);
+    const locationDetails = sanitizeString(body.locationDetails || '');
+    const verification = sanitizeString(body.verification || '');
+    const removePhoto = String(body.removePhoto || '') === 'true';
+    const errors = [];
+    if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
+    if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
+    if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
+    if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
+    if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
+    if (errors.length) {
+      return res.status(400).json({ success: false, message: errors[0], errors });
+    }
+    if (req.file && !isValidImage(req.file)) {
+      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
+    }
 
-  const changed = ['title', 'category', 'location', 'desc', 'locationDetails', 'verification'].filter(
-    (field) => (item[field] || '') !== { title, category, location, desc, locationDetails, verification }[field]
-  );
-  Object.assign(item, { title, category, location, desc, locationDetails, verification });
-  if (changed.length) {
+    const limitKey = `account:${req.session.user.id}`;
+    if (isRateLimited(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT)) {
+      return res.status(429).json({ success: false, message: 'Too many edits in the last hour. Please try again later.' });
+    }
+
+    if (req.file) {
+      const moderation = await imageModeration.moderateImage(req.file);
+      if (!moderation.allowed) {
+        return res.status(422).json({
+          success: false,
+          message: `This photo could not be used${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
+        });
+      }
+    }
+
+    const next = { title, category, location, desc, locationDetails, verification };
+    const changed = Object.keys(next).filter((field) => (item[field] || '') !== next[field]);
+    const previousPhoto = item.photo || '';
+    let photoChanged = false;
+    if (req.file) {
+      item.photo = await saveUploadedImage(req.file);
+      photoChanged = true;
+    } else if (removePhoto && previousPhoto) {
+      item.photo = '';
+      photoChanged = true;
+    }
+    if (photoChanged) changed.push('photo');
+
+    if (!changed.length) {
+      return res.json({ success: true, message: 'No changes to save.', item: withoutFlagIdentities(item), newMatchCount: 0 });
+    }
+
+    Object.assign(item, next);
     item.updatedAt = new Date().toISOString();
     addItemActivity(item, req, 'Report edited', `Updated: ${changed.join(', ')}`);
+    const { matches, alerts } = linkAndQueueMatchAlerts(item, items);
     saveItems(items);
+    recordAttempt(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT);
     await postgresStore.commitRequest();
+    if (photoChanged && previousPhoto && previousPhoto !== item.photo) {
+      await deleteStoredItemPhoto(previousPhoto).catch((error) =>
+        console.error('Old report photo could not be removed:', error.message)
+      );
+    }
+    await deliverMatchAlerts(alerts);
+
+    const match = matches[0] || null;
+    res.json({
+      success: true,
+      message: 'Report updated.',
+      item: { ...withoutFlagIdentities(item), photo: resolvePhotoUrl(item) },
+      matchCount: matches.length,
+      newMatchCount: alerts.length,
+      potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
+    });
+  } catch (error) {
+    console.error('Report edit failed:', error.message);
+    res.status(500).json({ success: false, message: 'Could not save your changes. Please try again.' });
   }
-  res.json({
-    success: true,
-    message: changed.length ? 'Report updated.' : 'No changes to save.',
-    item: withoutFlagIdentities(item),
-  });
 });
 
 // PATCH /api/items/:id/registered - Update a student's registered belonging.
@@ -3532,10 +3606,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
 
   items = items.filter((i) => String(i.id) !== String(req.params.id));
   saveItems(items);
-  if (typeof item.photo === 'string' && item.photo.startsWith('/uploads/')) {
-    fs.rmSync(path.join(UPLOADS_DIR, path.basename(item.photo)), { force: true });
-  }
-  if (supabaseStorage.objectKey(item.photo)) await supabaseStorage.deleteImage(item.photo);
+  await deleteStoredItemPhoto(item.photo);
   saveClaims(getClaims().filter((claim) => String(claim.itemId) !== String(item.id)));
 
   res.json({ success: true, message: 'Item report deleted.' });

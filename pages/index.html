@@ -1034,6 +1034,37 @@
           </button>
         </div>
         <form id="editReportForm" class="edit-report-form" data-submit="submitEditReport" novalidate>
+          <div class="edit-report-photo">
+            <div class="edit-report-photo-frame" id="editReportPhotoFrame">
+              <img id="editReportPhotoPreview" alt="" hidden />
+              <span class="edit-report-photo-empty" id="editReportPhotoEmpty">No photo</span>
+            </div>
+            <div class="edit-report-photo-actions">
+              <span class="edit-report-photo-label">Photo</span>
+              <div class="edit-report-photo-buttons">
+                <label class="btn btn-outline btn-compact edit-report-photo-pick" for="editReportPhotoInput">
+                  Change photo
+                </label>
+                <input
+                  type="file"
+                  id="editReportPhotoInput"
+                  class="visually-hidden"
+                  accept="image/jpeg,image/png,image/gif,image/webp"
+                  data-change="handleEditReportPhoto"
+                  data-args='["$el"]'
+                />
+                <button
+                  type="button"
+                  class="btn btn-outline btn-compact edit-report-photo-remove"
+                  id="editReportPhotoRemoveBtn"
+                  data-action="removeEditReportPhoto"
+                >
+                  Remove photo
+                </button>
+              </div>
+              <small class="edit-report-photo-hint" id="editReportPhotoHint">JPEG, PNG, GIF or WebP, up to 5 MB.</small>
+            </div>
+          </div>
           <div class="input-field modal-field">
             <label for="editReportName">Item name</label>
             <input type="text" id="editReportName" minlength="3" maxlength="100" required />
@@ -1042,9 +1073,28 @@
             <label for="editReportCategory">Category</label>
             <select id="editReportCategory" required></select>
           </div>
-          <div class="input-field modal-field">
-            <label for="editReportLocation">Location</label>
-            <input type="text" id="editReportLocation" minlength="3" maxlength="150" required />
+          <div class="edit-report-location">
+            <div class="input-field modal-field">
+              <label for="editReportLocation">Campus office / area</label>
+              <input
+                type="text"
+                id="editReportLocation"
+                list="itemLocationOptions"
+                minlength="3"
+                maxlength="150"
+                autocomplete="off"
+                required
+              />
+            </div>
+            <div class="input-field modal-field">
+              <label for="editReportLocationDetails">Exact spot <small>(optional)</small></label>
+              <input
+                type="text"
+                id="editReportLocationDetails"
+                maxlength="150"
+                placeholder="e.g. 2nd floor, near the stairs"
+              />
+            </div>
           </div>
           <div class="input-field modal-field">
             <label for="editReportDesc">Description</label>
@@ -1059,6 +1109,9 @@
               placeholder="e.g. a scratch on the back, a name inside"
             />
           </div>
+          <p class="edit-report-keeps">
+            Your reference code, QR sticker, alerts and conversations stay the same. Saving checks for new matches.
+          </p>
           <p class="modal-alert" id="editReportError" role="alert" hidden></p>
           <div class="modal-actions">
             <button type="button" class="btn btn-outline btn-compact" data-action="closeEditReportModal">Cancel</button>

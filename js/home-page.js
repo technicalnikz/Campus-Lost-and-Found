@@ -1050,11 +1050,38 @@ const REPORT_CATEGORIES = [
   'Others',
 ];
 let editingReportId = null;
+// Photo state for the open edit form: a newly picked file, or a request to remove the
+// current photo. Nothing is uploaded until "Save changes".
+let editReportPhotoFile = null;
+let editReportRemovePhoto = false;
+let editReportPreviewUrl = '';
+const EDIT_REPORT_PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
+const EDIT_REPORT_PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+function setEditReportPhotoPreview(src) {
+  const img = document.getElementById('editReportPhotoPreview');
+  const empty = document.getElementById('editReportPhotoEmpty');
+  img.hidden = !src;
+  if (src) img.src = src;
+  else img.removeAttribute('src');
+  empty.hidden = Boolean(src);
+  document.getElementById('editReportPhotoRemoveBtn').hidden = !src;
+}
+
+function resetEditReportPhotoState() {
+  if (editReportPreviewUrl) URL.revokeObjectURL(editReportPreviewUrl);
+  editReportPreviewUrl = '';
+  editReportPhotoFile = null;
+  editReportRemovePhoto = false;
+  const input = document.getElementById('editReportPhotoInput');
+  if (input) input.value = '';
+}
 
 function openEditReportModal(id) {
   const item = loadedItems.find((entry) => String(entry.id) === String(id));
   if (!item) return;
   editingReportId = item.id;
+  resetEditReportPhotoState();
   document.getElementById('editReportRef').innerHTML =
     `${item.type === 'found' ? 'Found' : 'Lost'} report · <span class="edit-report-ref">${escapeHtml(item.refCode || '')}</span>`;
   document.getElementById('editReportName').value = item.title || '';
@@ -1064,8 +1091,11 @@ function openEditReportModal(id) {
   ).join('');
   setSelectValue(category, REPORT_CATEGORIES.includes(item.category) ? item.category : 'Others');
   document.getElementById('editReportLocation').value = item.location || '';
+  document.getElementById('editReportLocationDetails').value = item.locationDetails || '';
   document.getElementById('editReportDesc').value = item.desc || '';
   document.getElementById('editReportVerification').value = item.verification || '';
+  document.getElementById('editReportPhotoHint').textContent = 'JPEG, PNG, GIF or WebP, up to 5 MB.';
+  setEditReportPhotoPreview(getItemPhotoUrl(item));
   const error = document.getElementById('editReportError');
   error.hidden = true;
   error.textContent = '';
@@ -1075,8 +1105,38 @@ function openEditReportModal(id) {
   document.getElementById('editReportModal').classList.add('open');
 }
 
+function handleEditReportPhoto(input) {
+  const file = input?.files?.[0];
+  const hint = document.getElementById('editReportPhotoHint');
+  if (!file) return;
+  if (!EDIT_REPORT_PHOTO_TYPES.includes(file.type)) {
+    hint.textContent = 'Choose a JPEG, PNG, GIF or WebP image.';
+    input.value = '';
+    return;
+  }
+  if (file.size > EDIT_REPORT_PHOTO_MAX_BYTES) {
+    hint.textContent = 'That photo is over 5 MB. Choose a smaller one.';
+    input.value = '';
+    return;
+  }
+  if (editReportPreviewUrl) URL.revokeObjectURL(editReportPreviewUrl);
+  editReportPreviewUrl = URL.createObjectURL(file);
+  editReportPhotoFile = file;
+  editReportRemovePhoto = false;
+  hint.textContent = 'New photo — saved when you press Save changes.';
+  setEditReportPhotoPreview(editReportPreviewUrl);
+}
+
+function removeEditReportPhoto() {
+  resetEditReportPhotoState();
+  editReportRemovePhoto = true;
+  document.getElementById('editReportPhotoHint').textContent = 'Photo will be removed when you save.';
+  setEditReportPhotoPreview('');
+}
+
 function closeEditReportModal() {
   document.getElementById('editReportModal').classList.remove('open');
+  resetEditReportPhotoState();
   editingReportId = null;
 }
 
@@ -1086,29 +1146,38 @@ async function submitEditReport(event) {
   const save = document.getElementById('editReportSaveBtn');
   const error = document.getElementById('editReportError');
   if (save.disabled) return;
-  const payload = {
+  const fields = {
     title: document.getElementById('editReportName').value.trim(),
     category: document.getElementById('editReportCategory').value,
     location: document.getElementById('editReportLocation').value.trim(),
+    locationDetails: document.getElementById('editReportLocationDetails').value.trim(),
     desc: document.getElementById('editReportDesc').value.trim(),
     verification: document.getElementById('editReportVerification').value.trim(),
   };
+  // Multipart so a new photo can travel with the fields (the server also accepts JSON).
+  const body = new FormData();
+  Object.entries(fields).forEach(([key, value]) => body.append(key, value));
+  if (editReportPhotoFile) body.append('photo', editReportPhotoFile);
+  else if (editReportRemovePhoto) body.append('removePhoto', 'true');
+
   save.disabled = true;
-  save.textContent = 'Saving…';
+  save.textContent = editReportPhotoFile ? 'Uploading…' : 'Saving…';
   error.hidden = true;
   try {
-    const res = await fetch(`/api/items/${encodeURIComponent(editingReportId)}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
+    const res = await fetch(`/api/items/${encodeURIComponent(editingReportId)}`, { method: 'PATCH', body });
     const data = await res.json();
     if (!res.ok || !data.success) throw new Error(data.message || 'Could not save your changes.');
     const id = editingReportId;
     closeEditReportModal();
-    showToast(data.message || 'Report updated.');
+    const newMatches = Number(data.newMatchCount) || 0;
+    showToast(
+      newMatches
+        ? `Report updated. ${newMatches} new possible match${newMatches === 1 ? '' : 'es'} found.`
+        : data.message || 'Report updated.'
+    );
     pendingScrollItemId = id;
     fetchAndRenderItems({ keepPage: true });
+    if (newMatches) loadMyNotifications();
   } catch (err) {
     error.textContent = err.message || 'Could not save your changes.';
     error.hidden = false;
@@ -4257,7 +4326,9 @@ function setNotificationCountBadge(badge, count) {
 function getItemPhotoUrl(item) {
   if (!item || !item.photo) return '';
   if (item.id && /^\/?uploads\//i.test(item.photo)) {
-    return `/api/items/${encodeURIComponent(item.id)}/photo`;
+    // The photo route is cached for a day; the edit time makes a replaced photo a new URL.
+    const version = item.updatedAt ? `?v=${encodeURIComponent(Date.parse(item.updatedAt) || item.updatedAt)}` : '';
+    return `/api/items/${encodeURIComponent(item.id)}/photo${version}`;
   }
   return item.photo;
 }

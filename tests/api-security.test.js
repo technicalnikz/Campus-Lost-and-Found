@@ -2962,3 +2962,119 @@ test('students flag a listing once each; it hides from every public view at the 
   const hideLog = stored.activityLog.find((entry) => entry.action === 'Hidden after community reports');
   assert.equal(hideLog.actorId, 'community', 'the activity log does not name the last flagger');
 });
+
+test('editing a report keeps its identity, QR and alerts, swaps the photo, and re-checks matches on save', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const finderCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const png = (seed) =>
+    new Blob(
+      [
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+          'base64'
+        ),
+        Buffer.from(seed),
+      ],
+      { type: 'image/png' }
+    );
+
+  // A lost report (with a photo) that does not match anything yet.
+  const lostResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie },
+    body: reportFormData(png('first'), {
+      type: 'lost',
+      title: 'Grey pencil case',
+      category: 'School Supplies',
+      location: 'Gymnasium',
+      desc: 'Plain grey zip pencil case with two pens inside.',
+    }),
+  });
+  assert.equal(lostResponse.status, 201);
+  const lost = (await lostResponse.json()).item;
+  const firstPhoto = lost.photo;
+
+  // Someone else's found report that the edited version will match.
+  const found = (
+    await (
+      await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { Cookie: finderCookie },
+        body: reportFormData(null, {
+          type: 'found',
+          title: 'Rose gold wristwatch',
+          category: 'Jewelry',
+          location: 'Library',
+          desc: 'Rose gold wristwatch with a cracked face and a brown leather strap.',
+        }),
+      })
+    ).json()
+  ).item;
+
+  // A finder alert that must survive the edit.
+  const alert = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refCode: lost.refCode, message: 'Is this yours? It is at the gym office.' }),
+  });
+  assert.equal(alert.status, 200);
+
+  const edit = (fields, photo) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([key, value]) => form.set(key, value));
+    if (photo) form.set('photo', photo, 'replacement.png');
+    return fetch(`${baseUrl}/api/items/${lost.id}`, { method: 'PATCH', headers: { Cookie: ownerCookie }, body: form });
+  };
+  const matching = {
+    title: 'Rose gold wristwatch',
+    category: 'Jewelry',
+    location: 'Library',
+    locationDetails: 'Reading area, 2nd floor',
+    desc: 'Rose gold wristwatch with a cracked face and a brown leather strap.',
+    verification: 'Engraved initials on the back',
+  };
+
+  const saved = await edit(matching, png('second'));
+  assert.equal(saved.status, 200);
+  const result = await saved.json();
+  assert.ok(result.matchCount >= 1, 'the edited details are matched on save');
+  assert.equal(result.newMatchCount, 1, 'the owner gets one new possible-match alert');
+  assert.equal(result.potentialMatch.id, found.id);
+
+  const stored = () => JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === lost.id);
+  const afterEdit = stored();
+  assert.equal(afterEdit.id, lost.id);
+  assert.equal(afterEdit.refCode, lost.refCode, 'the reference code (and so the QR sticker) is unchanged');
+  assert.equal(afterEdit.createdAt, lost.createdAt);
+  assert.equal(afterEdit.locationDetails, matching.locationDetails);
+  assert.ok(
+    afterEdit.notifications.some((entry) => /gym office/.test(entry.message)),
+    'finder alerts received before the edit are kept'
+  );
+  assert.equal(
+    afterEdit.notifications.filter((entry) => entry.notificationType === 'match' && entry.matchItemId === found.id).length,
+    1
+  );
+  assert.ok(afterEdit.matches.some((match) => match.itemId === found.id), 'the match is linked on the report');
+  assert.notEqual(afterEdit.photo, firstPhoto, 'the photo was replaced');
+  assert.equal(fs.existsSync(path.join(dataDir, 'uploads', path.basename(firstPhoto))), false, 'the old photo file is removed');
+
+  const qr = await fetch(`${baseUrl}/api/items/qr-lookup/${lost.refCode}`);
+  assert.equal((await qr.json()).item.title, matching.title, 'the old QR code shows the updated report');
+
+  // Saving again (photo removed) does not alert the same match twice.
+  const again = await edit({ ...matching, desc: `${matching.desc} Last seen at noon.`, removePhoto: 'true' });
+  const againResult = await again.json();
+  assert.equal(againResult.newMatchCount, 0, 'an already-alerted match is not alerted again');
+  assert.equal(stored().photo, '', 'the photo can be removed');
+
+  const other = await fetch(`${baseUrl}/api/items/${lost.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: finderCookie },
+    body: JSON.stringify(matching),
+  });
+  assert.equal(other.status, 403, 'only the poster can edit');
+});
