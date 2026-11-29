@@ -1667,6 +1667,166 @@ test('completed claim conversations are read-only and preserve their message his
   assert.ok(reopenedThread.messages.some((message) => message.text === 'I have the backpack ready for handover.'));
 });
 
+test('a mutually-confirmed claim offers both sides one app review, then stops asking', async (t) => {
+  const itemsFile = path.join(dataDir, 'items.json');
+  const claimsFile = path.join(dataDir, 'claims.json');
+  const reviewsFile = path.join(dataDir, 'reviews.json');
+  const originalItems = fs.readFileSync(itemsFile, 'utf8');
+  const originalClaims = fs.existsSync(claimsFile) ? fs.readFileSync(claimsFile, 'utf8') : null;
+  const originalReviews = fs.existsSync(reviewsFile) ? fs.readFileSync(reviewsFile, 'utf8') : null;
+  t.after(() => {
+    fs.writeFileSync(itemsFile, originalItems);
+    if (originalClaims === null) fs.rmSync(claimsFile, { force: true });
+    else fs.writeFileSync(claimsFile, originalClaims);
+    if (originalReviews === null) fs.rmSync(reviewsFile, { force: true });
+    else fs.writeFileSync(reviewsFile, originalReviews);
+  });
+
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const claimantCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const pair = {
+    title: 'App review test wallet',
+    category: 'Others',
+    location: 'Gymnasium',
+    contact: 'student@my.cspc.edu.ph',
+    desc: 'Brown leather wallet with a frayed corner.',
+  };
+  const foundResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie },
+    body: reportFormData(null, { ...pair, type: 'found' }),
+  });
+  assert.equal(foundResponse.status, 201);
+  const found = (await foundResponse.json()).item;
+
+  const lostResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: claimantCookie },
+    body: reportFormData(null, { ...pair, type: 'lost' }),
+  });
+  assert.equal(lostResponse.status, 201);
+  const lost = (await lostResponse.json()).item;
+
+  const claimResponse = await fetch(`${baseUrl}/api/items/${found.id}/claim-requests`, {
+    method: 'POST',
+    headers: { Cookie: claimantCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ proof: 'The frayed corner is on the left.', lostId: lost.id }),
+  });
+  assert.equal(claimResponse.status, 201);
+  const { claim } = await claimResponse.json();
+
+  // Before either side confirms, neither is offered a review yet.
+  for (const cookie of [ownerCookie, claimantCookie]) {
+    const tooEarly = await fetch(`${baseUrl}/api/items/reviews/pending`, { headers: { Cookie: cookie } });
+    assert.deepEqual((await tooEarly.json()).pending, []);
+  }
+
+  for (const cookie of [claimantCookie, ownerCookie]) {
+    const confirmationResponse = await fetch(`${baseUrl}/api/items/claims/${claim.id}/thread/confirm`, {
+      method: 'POST',
+      headers: { Cookie: cookie },
+    });
+    assert.equal(confirmationResponse.status, 200);
+  }
+
+  // Mutual confirmation resolved it - now both the reporter and the claimant are asked.
+  const ownerPendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, { headers: { Cookie: ownerCookie } });
+  const ownerPending = (await ownerPendingResponse.json()).pending;
+  assert.equal(ownerPending.length, 1);
+  assert.equal(ownerPending[0].itemId, found.id);
+  assert.equal(ownerPending[0].role, 'reporter');
+
+  const claimantPendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, {
+    headers: { Cookie: claimantCookie },
+  });
+  const claimantPending = (await claimantPendingResponse.json()).pending;
+  assert.equal(claimantPending.length, 1);
+  assert.equal(claimantPending[0].itemId, found.id);
+  assert.equal(claimantPending[0].role, 'claimant');
+
+  const submitResponse = await fetch(`${baseUrl}/api/items/reviews`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemId: found.id, rating: 5, comment: 'Smooth handover.', tags: [] }),
+  });
+  assert.equal(submitResponse.status, 201);
+
+  // Reviewed once - a later check (the "reload the browser" case) must not ask again.
+  const afterReviewResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, { headers: { Cookie: ownerCookie } });
+  assert.deepEqual((await afterReviewResponse.json()).pending, []);
+
+  const duplicateReviewResponse = await fetch(`${baseUrl}/api/items/reviews`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ itemId: found.id, rating: 3, comment: 'Trying again.', tags: [] }),
+  });
+  assert.equal(duplicateReviewResponse.status, 409);
+
+  // The claimant hasn't reviewed yet, so they're still (correctly) asked.
+  const claimantStillPendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, {
+    headers: { Cookie: claimantCookie },
+  });
+  assert.equal((await claimantStillPendingResponse.json()).pending.length, 1);
+});
+
+test('an admin-approved or directly-resolved claim never prompts for an app review', async (t) => {
+  const itemsFile = path.join(dataDir, 'items.json');
+  const claimsFile = path.join(dataDir, 'claims.json');
+  const originalItems = fs.readFileSync(itemsFile, 'utf8');
+  const originalClaims = fs.existsSync(claimsFile) ? fs.readFileSync(claimsFile, 'utf8') : null;
+  t.after(() => {
+    fs.writeFileSync(itemsFile, originalItems);
+    if (originalClaims === null) fs.rmSync(claimsFile, { force: true });
+    else fs.writeFileSync(claimsFile, originalClaims);
+  });
+
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const claimantCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const adminCookie = await login('admin@cspc.edu.ph', adminPassword);
+  const pair = {
+    title: 'Admin-approved review test cap',
+    category: 'Others',
+    location: 'Gate 2',
+    contact: 'student@my.cspc.edu.ph',
+    desc: 'Navy cap with a small pin on the brim.',
+  };
+  const foundResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie },
+    body: reportFormData(null, { ...pair, type: 'found' }),
+  });
+  assert.equal(foundResponse.status, 201);
+  const found = (await foundResponse.json()).item;
+
+  const lostResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: claimantCookie },
+    body: reportFormData(null, { ...pair, type: 'lost' }),
+  });
+  assert.equal(lostResponse.status, 201);
+  const lost = (await lostResponse.json()).item;
+
+  const claimResponse = await fetch(`${baseUrl}/api/items/${found.id}/claim-requests`, {
+    method: 'POST',
+    headers: { Cookie: claimantCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ proof: 'There is a small pin on the brim.', lostId: lost.id }),
+  });
+  assert.equal(claimResponse.status, 201);
+  const { claim } = await claimResponse.json();
+
+  const approveResponse = await fetch(`${baseUrl}/api/items/claims/${claim.id}`, {
+    method: 'PATCH',
+    headers: { Cookie: adminCookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status: 'approved' }),
+  });
+  assert.equal(approveResponse.status, 200);
+
+  for (const cookie of [ownerCookie, claimantCookie]) {
+    const pendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, { headers: { Cookie: cookie } });
+    assert.deepEqual((await pendingResponse.json()).pending, []);
+  }
+});
+
 test('rejected claims restore availability and notify the claimant', async () => {
   const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
   const claimResponse = await fetch(`${baseUrl}/api/items/14/claim-requests`, {
