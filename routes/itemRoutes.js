@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const multer = require('multer');
-const { validateItemReport, sanitizeString } = require('../middleware/validate');
+const { ALLOWED_CATEGORIES, validateItemReport, sanitizeString } = require('../middleware/validate');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { isRateLimited, recordAttempt } = require('../middleware/rateLimit');
 const { readJsonArray, writeJsonArray } = require('../services/jsonStore');
@@ -22,6 +22,7 @@ const {
 const messenger = require('../services/messenger');
 const postgresStore = require('../services/postgresStore');
 const supabaseStorage = require('../services/supabaseStorage');
+const conversationPhotoStorage = require('../services/conversationPhotoStorage');
 const reportAssistant = require('../services/reportAssistant');
 const imageModeration = require('../services/imageModeration');
 const matchScorer = require('../services/matchScorer');
@@ -70,7 +71,7 @@ function finderConversationTokenHash(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function loadRegisteredConversation(req, res, role) {
+async function loadRegisteredConversation(req, res, role) {
   const items = getItems();
   const item = items.find(
     (entry) =>
@@ -86,11 +87,6 @@ function loadRegisteredConversation(req, res, role) {
     res.status(404).json({ success: false, message: 'Finder conversation not found.' });
     return null;
   }
-  if (Date.parse(conversation.expiresAt) <= Date.now()) {
-    res.status(410).json({ success: false, message: 'This finder conversation has expired.' });
-    return null;
-  }
-
   if (role === 'owner') {
     if (String(item.reportedBy) !== String(req.session.user.id)) {
       res.status(404).json({ success: false, message: 'Finder conversation not found.' });
@@ -108,6 +104,20 @@ function loadRegisteredConversation(req, res, role) {
       res.status(404).json({ success: false, message: 'Finder conversation not found.' });
       return null;
     }
+  }
+
+  if (Date.parse(conversation.expiresAt) <= Date.now()) {
+    try {
+      if ((conversation.messages || []).some((message) => message.photo?.location)) {
+        await conversationPhotoStorage.removeFromConversation(conversation);
+        saveItems(items);
+        await postgresStore.commitRequest();
+      }
+    } catch (error) {
+      console.error('Could not remove photos from an expired finder conversation:', error);
+    }
+    res.status(410).json({ success: false, message: 'This finder conversation has expired.' });
+    return null;
   }
 
   return { items, item, notification, conversation, role };
@@ -138,6 +148,13 @@ function registeredConversationView(context) {
       text: message.text,
       mine: message.sender === role,
       createdAt: message.createdAt,
+      ...(message.photo?.location
+        ? {
+            photoUrl: `/api/items/registered-conversations/${encodeURIComponent(notification.id)}${
+              role === 'finder' ? '/guest' : ''
+            }/messages/${encodeURIComponent(message.id)}/photo`,
+          }
+        : {}),
     })),
     confirmedByMe: (conversation.confirmations || []).includes(role),
     confirmedByOther: (conversation.confirmations || []).includes(otherRole),
@@ -185,9 +202,22 @@ function pruneRegisteredConversationMeetup(conversation, now = Date.now()) {
 function registeredConversationHandler(role, handler) {
   return async (req, res, next) => {
     try {
-      const context = loadRegisteredConversation(req, res, role);
+      const context = req.registeredConversationContext || (await loadRegisteredConversation(req, res, role));
       if (!context) return;
       await handler(context, req, res);
+    } catch (error) {
+      next(error);
+    }
+  };
+}
+
+function authorizeRegisteredConversation(role) {
+  return async (req, res, next) => {
+    try {
+      const context = await loadRegisteredConversation(req, res, role);
+      if (!context) return;
+      req.registeredConversationContext = context;
+      next();
     } catch (error) {
       next(error);
     }
@@ -251,6 +281,9 @@ async function saveUploadedImage(file) {
 const HOUR_MS = 60 * 60 * 1000;
 const GUEST_REPORT_LIMIT = { max: 20, windowMs: HOUR_MS };
 const ACCOUNT_REPORT_LIMIT = { max: 30, windowMs: HOUR_MS };
+// Edits re-run matching (which can email other students), so they are capped too.
+const ACCOUNT_REPORT_EDIT_LIMIT = { max: 30, windowMs: HOUR_MS };
+const reportEditAttempts = new Map();
 const FINDER_ALERT_SENDER_LIMIT = { max: 30, windowMs: HOUR_MS };
 const FINDER_ALERT_ITEM_LIMIT = { max: 6, windowMs: HOUR_MS };
 // The assistant is capped more tightly than reports: each call can reach a paid AI API, so a
@@ -261,6 +294,30 @@ const reportAttempts = new Map();
 const finderAlertSenders = new Map();
 const finderAlertItems = new Map();
 const assistantAttempts = new Map();
+
+// ── Community flags ("Report this listing") ──
+// Peer-to-peer, so students are the safeguard: once enough different accounts flag a
+// listing it is hidden automatically. One flag per account per listing, plus the same
+// per-account rate limiter used elsewhere so one person cannot flag through the feed.
+const LISTING_FLAG_REASONS = ['scam', 'spam', 'duplicate', 'inappropriate', 'other'];
+// Configurable per deployment (e.g. raise it if honest posts get brigaded); minimum 2,
+// so a single account can never hide a listing on its own.
+const LISTING_FLAG_HIDE_THRESHOLD = Math.max(2, Number.parseInt(process.env.LISTING_FLAG_HIDE_THRESHOLD, 10) || 3);
+const LISTING_FLAG_ACCOUNT_LIMIT = { max: 10, windowMs: HOUR_MS };
+const listingFlagAttempts = new Map();
+
+function listingFlags(item) {
+  return Array.isArray(item?.flags) ? item.flags : [];
+}
+function isListingHidden(item) {
+  return Boolean(item?.hiddenByFlags);
+}
+// Who flagged a listing is never sent to its poster (or to anyone else).
+function withoutFlagIdentities(item) {
+  if (!item || !('flags' in item)) return item;
+  const { flags, ...rest } = item;
+  return rest;
+}
 
 // Reference codes end in random characters, so a code is never handed out twice, even
 // after the item that had it is deleted (an old QR sticker must not reach a new owner).
@@ -304,6 +361,8 @@ function publicItemView(item, potentialMatch = null, canResolve = false, canRequ
     photo: resolvePhotoUrl(item),
     date: item.date,
     createdAt: item.createdAt,
+    // Lets clients refresh a cached photo after the poster replaces it.
+    updatedAt: item.updatedAt || null,
     status: item.status,
     claimed: Boolean(item.claimed),
     claimedAt: item.claimedAt || null,
@@ -327,6 +386,54 @@ function getItems() {
 function saveItems(items) {
   writeJsonArray(ITEMS_FILE, items);
 }
+
+let expiredPhotoSweepRunning = false;
+async function removeExpiredRegisteredConversationPhotos() {
+  if (expiredPhotoSweepRunning) return;
+  expiredPhotoSweepRunning = true;
+  try {
+    const cleanup = async () => {
+      const items = getItems();
+      let changed = false;
+      const now = Date.now();
+      for (const item of items) {
+        for (const notification of Array.isArray(item.notifications) ? item.notifications : []) {
+          const conversation = notification.conversation;
+          const expiresAt = Date.parse(conversation?.expiresAt);
+          if (
+            !conversation ||
+            !Number.isFinite(expiresAt) ||
+            expiresAt > now ||
+            !(conversation.messages || []).some((message) => message.photo?.location)
+          ) {
+            continue;
+          }
+          try {
+            await conversationPhotoStorage.removeFromConversation(conversation);
+            changed = true;
+          } catch (error) {
+            console.error('Could not remove photos from an expired finder conversation:', error);
+          }
+        }
+      }
+      if (changed) {
+        saveItems(items);
+      }
+    };
+
+    if (postgresStore.isConfigured()) await postgresStore.withTransaction(cleanup);
+    else await cleanup();
+  } finally {
+    expiredPhotoSweepRunning = false;
+  }
+}
+
+const expiredPhotoSweep = setInterval(() => {
+  removeExpiredRegisteredConversationPhotos().catch((error) => {
+    console.error('Expired finder conversation photo cleanup failed:', error);
+  });
+}, 60 * 1000);
+expiredPhotoSweep.unref();
 
 function getFinderAlertOwner(item) {
   return item.ownerEmail
@@ -594,10 +701,12 @@ function isStrongPotentialMatch(meta) {
 // the pair for background scoring and falls back to the heuristic result for this request -
 // the AI's answer is picked up on a later look rather than blocking this one.
 function findMatches(item, allItems) {
-  if (isItemClaimed(item)) return [];
+  if (isItemClaimed(item) || isListingHidden(item)) return [];
   const targetType = item.type === 'lost' ? 'found' : 'lost';
+  // Hidden listings are never offered as a "Potential Match" (a common lure).
   const candidates = allItems.filter(
-    (other) => other.id !== item.id && other.type === targetType && !isItemClaimed(other)
+    (other) =>
+      other.id !== item.id && other.type === targetType && !isItemClaimed(other) && !isListingHidden(other)
   );
 
   return candidates
@@ -684,7 +793,9 @@ function linkMatchedItems(lostItem, foundItem, matchedAt) {
 // lists publicly: private registered belongings and archived reports are left out, and
 // Lost/Found count only items that have not been claimed yet.
 router.get('/stats', (req, res) => {
-  const items = getItems().filter((i) => i.type !== 'registered' && i.status !== 'archived');
+  const items = getItems().filter(
+    (i) => i.type !== 'registered' && i.status !== 'archived' && !isListingHidden(i)
+  );
   const open = items.filter((i) => !isItemClaimed(i));
 
   res.json({
@@ -793,13 +904,18 @@ router.patch('/claims/:claimId/seen', requireRole('admin'), (req, res) => {
 // DELETE /api/items/claims/:claimId - Admin cleanup of a claim record. Only removes
 // the claim itself; an item the claim already marked claimed stays claimed, since
 // deleting the record isn't the same as undoing a handover that may have happened.
-router.delete('/claims/:claimId', requireRole('admin'), (req, res) => {
-  const claims = getClaims();
-  const index = claims.findIndex((entry) => entry.id === req.params.claimId);
-  if (index === -1) return res.status(404).json({ success: false, message: 'Claim not found.' });
-  claims.splice(index, 1);
-  saveClaims(claims);
-  res.json({ success: true, message: 'Claim deleted.' });
+router.delete('/claims/:claimId', requireRole('admin'), async (req, res, next) => {
+  try {
+    const claims = getClaims();
+    const index = claims.findIndex((entry) => entry.id === req.params.claimId);
+    if (index === -1) return res.status(404).json({ success: false, message: 'Claim not found.' });
+    await conversationPhotoStorage.removeFromMessages(claims[index].messages);
+    claims.splice(index, 1);
+    saveClaims(claims);
+    res.json({ success: true, message: 'Claim deleted.' });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // POST /api/items/broadcast - Send an admin announcement to registered students and employees.
@@ -1282,11 +1398,12 @@ const CLAIM_THREAD_TTL_MS = 24 * 60 * 60 * 1000;
 function pruneClaimThread(claim, now = Date.now()) {
   if (claim.status !== 'approved' || !Array.isArray(claim.messages) || !claim.messages.length) return false;
   if (now - Date.parse(claim.reviewedAt || claim.createdAt) <= CLAIM_THREAD_TTL_MS) return false;
+  const removedMessages = claim.messages;
   claim.messages = [];
-  return true;
+  return removedMessages;
 }
 
-function loadClaimThread(req, res) {
+async function loadClaimThread(req, res) {
   const claims = getClaims();
   const claim = claims.find((entry) => entry.id === req.params.claimId);
   const items = getItems();
@@ -1308,7 +1425,9 @@ function loadClaimThread(req, res) {
   claim.messages = Array.isArray(claim.messages) ? claim.messages : [];
   claim.confirmations = Array.isArray(claim.confirmations) ? claim.confirmations : [];
   claim.lastReadAt = claim.lastReadAt && typeof claim.lastReadAt === 'object' ? claim.lastReadAt : {};
-  let changed = pruneClaimThread(claim);
+  const removedMessages = pruneClaimThread(claim);
+  let changed = Boolean(removedMessages);
+  if (removedMessages) await conversationPhotoStorage.removeFromMessages(removedMessages);
   // Loading the thread at all - whether to read it, send a message or confirm -
   // means you've seen everything in it so far, so the unread-messages bell
   // notification clears the moment you open the conversation.
@@ -1322,6 +1441,20 @@ function loadClaimThread(req, res) {
   const me = userId === String(claimant.id) ? claimant : finder;
   const other = me === claimant ? finder : claimant;
   return { claims, claim, items, item, me, other };
+}
+
+async function authorizeClaimThreadMessage(req, res, next) {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    if (context.claim.status === 'approved' || context.claim.status === 'returned') {
+      return res.status(409).json({ success: false, message: 'This claim is complete. The conversation is read-only.' });
+    }
+    req.claimThreadContext = context;
+    next();
+  } catch (error) {
+    next(error);
+  }
 }
 
 function claimThreadView(claim, item, me, other) {
@@ -1338,6 +1471,13 @@ function claimThreadView(claim, item, me, other) {
         : '',
       mine: String(entry.senderId) === String(me.id),
       createdAt: entry.createdAt,
+      ...(entry.photo?.location
+        ? {
+            photoUrl: `/api/items/claims/${encodeURIComponent(claim.id)}/thread/messages/${encodeURIComponent(
+              entry.id
+            )}/photo`,
+          }
+        : {}),
     })),
     confirmedByMe: claim.confirmations.includes(String(me.id)),
     confirmedByOther: claim.confirmations.includes(String(other.id)),
@@ -1345,28 +1485,89 @@ function claimThreadView(claim, item, me, other) {
 }
 
 // GET /api/items/claims/:claimId/thread - Load the conversation for a claim.
-router.get('/claims/:claimId/thread', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claim, item, me, other } = context;
-  res.json(claimThreadView(claim, item, me, other));
+router.get('/claims/:claimId/thread', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const { claim, item, me, other } = context;
+    res.json(claimThreadView(claim, item, me, other));
+  } catch (error) {
+    next(error);
+  }
 });
 
 // POST /api/items/claims/:claimId/thread/messages - Send a message in the conversation.
-router.post('/claims/:claimId/thread/messages', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claims, claim, item, me, other } = context;
-  if (claim.status === 'approved' || claim.status === 'returned') {
-    return res.status(409).json({ success: false, message: 'This claim is complete. The conversation is read-only.' });
+router.post(
+  '/claims/:claimId/thread/messages',
+  requireAuth,
+  authorizeClaimThreadMessage,
+  upload.single('photo'),
+  async (req, res, next) => {
+    let uploadedPhotoLocation = null;
+    try {
+      const context = req.claimThreadContext;
+      const { claims, claim, item, me, other } = context;
+      const text = sanitizeString(req.body.text || '');
+      if (text.length > 500) {
+        return res.status(400).json({ success: false, message: 'Message must be 500 characters or fewer.' });
+      }
+      if (text.length < 1 && !req.file) {
+        return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+      }
+      if (req.file && !isValidImage(req.file)) {
+        return res.status(400).json({ success: false, message: 'The uploaded file is not a valid image.' });
+      }
+
+      const message = {
+        id: `msg-${crypto.randomUUID()}`,
+        senderId: me.id,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      if (req.file) {
+        uploadedPhotoLocation = await conversationPhotoStorage.save(req.file, claim.id);
+        message.photo = { location: uploadedPhotoLocation, contentType: req.file.mimetype };
+      }
+      claim.messages.push(message);
+      try {
+        saveClaims(claims);
+        await postgresStore.commitRequest();
+      } catch (error) {
+        if (uploadedPhotoLocation) {
+          try {
+            await conversationPhotoStorage.remove(uploadedPhotoLocation);
+          } catch (cleanupError) {
+            console.error('Could not remove a claim conversation photo after its message failed to save:', cleanupError);
+          }
+        }
+        throw error;
+      }
+      res.status(201).json(claimThreadView(claim, item, me, other));
+    } catch (error) {
+      next(error);
+    }
   }
-  const text = sanitizeString(req.body.text || '');
-  if (text.length < 1 || text.length > 500) {
-    return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+);
+
+router.get('/claims/:claimId/thread/messages/:messageId/photo', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const message = context.claim.messages.find((entry) => entry.id === req.params.messageId);
+    if (!message?.photo?.location || !conversationPhotoStorage.IMAGE_EXTENSIONS[message.photo.contentType]) {
+      return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    }
+    const photo = await conversationPhotoStorage.read(message.photo.location);
+    if (!photo) return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': message.photo.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(photo);
+  } catch (error) {
+    next(error);
   }
-  claim.messages.push({ id: `msg-${crypto.randomUUID()}`, senderId: me.id, text, createdAt: new Date().toISOString() });
-  saveClaims(claims);
-  res.status(201).json(claimThreadView(claim, item, me, other));
 });
 
 // POST /api/items/claims/:claimId/thread/messages/photo - Send a photo message in the conversation.
@@ -1460,8 +1661,13 @@ router.get('/claims/:claimId/thread/messages/:messageId/photo', requireAuth, asy
 
 // POST /api/items/claims/:claimId/thread/confirm - Confirm the item has been handed over.
 // Once both the claimant and the finder have confirmed, the item is marked claimed.
-router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res) => {
-  const context = loadClaimThread(req, res);
+router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res, next) => {
+  let context;
+  try {
+    context = await loadClaimThread(req, res);
+  } catch (error) {
+    return next(error);
+  }
   if (!context) return;
   const { claims, claim, items, item, me, other } = context;
   if (!claim.confirmations.includes(String(me.id))) claim.confirmations.push(String(me.id));
@@ -1514,18 +1720,23 @@ router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res) => 
 // DELETE /api/items/claims/:claimId/thread - Clear the conversation once it's resolved.
 // The claim record itself (and the item's claimed status) is kept; only the back-and-forth
 // messages are wiped, since either side may ask for this once the handover is done.
-router.delete('/claims/:claimId/thread', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claims, claim } = context;
-  if (claim.status !== 'approved') {
-    return res
-      .status(409)
-      .json({ success: false, message: 'The conversation can be deleted once the claim is resolved.' });
+router.delete('/claims/:claimId/thread', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const { claims, claim } = context;
+    if (claim.status !== 'approved') {
+      return res
+        .status(409)
+        .json({ success: false, message: 'The conversation can be deleted once the claim is resolved.' });
+    }
+    await conversationPhotoStorage.removeFromMessages(claim.messages);
+    claim.messages = [];
+    saveClaims(claims);
+    res.json({ success: true, message: 'Conversation deleted.' });
+  } catch (error) {
+    next(error);
   }
-  claim.messages = [];
-  saveClaims(claims);
-  res.json({ success: true, message: 'Conversation deleted.' });
 });
 
 // Inbox entry describing both directions of a meetup for one person.
@@ -1600,8 +1811,17 @@ router.get('/', (req, res) => {
   let items = getItems();
   const { type, location, search, category, status } = req.query;
 
-  // Registered belongings isolation: only owner can see their registered belongings
-  if (type === 'registered') {
+  // "My Reports": the signed-in student's own lost and found reports, in every state
+  // (active, claimed, archived), so they can follow and manage them in one place.
+  if (type === 'mine') {
+    if (!req.session?.user) {
+      return res.status(401).json({ success: false, message: 'Sign in to see your reports.' });
+    }
+    items = items.filter(
+      (i) => ['lost', 'found'].includes(i.type) && String(i.reportedBy) === String(req.session.user.id)
+    );
+  } else if (type === 'registered') {
+    // Registered belongings isolation: only owner can see their registered belongings
     if (!req.session?.user) {
       return res
         .status(401)
@@ -1612,8 +1832,11 @@ router.get('/', (req, res) => {
     );
   } else {
     // Public feed strictly excludes private preventive belongings
+    // Hidden listings leave every public view (all, lost, found, claimed, search, office
+    // filter) before filtering and pagination, so result counts and pages stay right.
+    const isAdmin = req.session?.user?.role === 'admin';
     items = items.filter(
-      (i) => i.type !== 'registered' && (req.session?.user?.role === 'admin' || i.status !== 'archived')
+      (i) => i.type !== 'registered' && (isAdmin || (i.status !== 'archived' && !isListingHidden(i)))
     );
   }
 
@@ -1658,9 +1881,11 @@ router.get('/', (req, res) => {
   // Attach match previews for active items
   const allItems = getItems();
   const enhancedItems = items.map((item) => {
-    const match = findMatch(item, allItems);
+    const matches = findMatches(item, allItems);
+    const match = matches[0] || null;
     const user = req.session?.user;
-    const canViewPrivateFields = user && (user.role === 'admin' || item.reportedBy === user.id);
+    const canViewPrivateFields = user && (user.role === 'admin' || String(item.reportedBy) === String(user.id));
+    const notifications = Array.isArray(item.notifications) ? item.notifications : [];
     const canRequestClaim = Boolean(
       user &&
       item.type === 'found' &&
@@ -1668,22 +1893,34 @@ router.get('/', (req, res) => {
       match?.type === 'lost' &&
       String(match.reportedBy) === String(user.id)
     );
+    const viewerFlagged = Boolean(user && listingFlags(item).some((flag) => String(flag.userId) === String(user.id)));
     return canViewPrivateFields
       ? {
-          ...item,
+          ...withoutFlagIdentities(item),
           photo: resolvePhotoUrl(item),
           canResolve: true,
           canRequestClaim,
           potentialMatch: match
             ? { id: match.id, title: match.title, location: match.location, type: match.type }
             : null,
+          // Owner-only summary for the My Reports view.
+          ownerSummary: {
+            alertCount: notifications.length,
+            unreadAlertCount: notifications.filter((notification) => !notification.read).length,
+            matchCount: matches.length,
+            hidden: isListingHidden(item),
+            flagCount: new Set(listingFlags(item).map((flag) => String(flag.userId))).size,
+          },
         }
-      : publicItemView(
-          item,
-          match,
-          Boolean(user && (user.role === 'admin' || String(item.reportedBy) === String(user.id))),
-          canRequestClaim
-        );
+      : {
+          ...publicItemView(
+            item,
+            match,
+            Boolean(user && (user.role === 'admin' || String(item.reportedBy) === String(user.id))),
+            canRequestClaim
+          ),
+          viewerFlagged,
+        };
   });
 
   res.json({
@@ -1704,6 +1941,9 @@ router.get('/qr-lookup/:refCode', (req, res) => {
   }
 
   const isOwnReport = isReportOwner(item, req.session?.user);
+  if (isListingHidden(item) && !isOwnReport) {
+    return res.status(404).json({ success: false, message: 'This listing is no longer available.' });
+  }
   const notifications = Array.isArray(item.notifications) ? item.notifications : [];
 
   // Strictly sanitized public payload — NEVER return owner phone, email, or social media!
@@ -1859,7 +2099,8 @@ router.post('/anonymous-notify', async (req, res) => {
 
     const item = items[itemIndex];
     const isClaimed = Boolean(item.claimed || item.status === 'claimed');
-    const canReceiveFinderAlert = item.type === 'registered' || (['lost', 'found'].includes(item.type) && !isClaimed);
+    const canReceiveFinderAlert =
+      item.type === 'registered' || (['lost', 'found'].includes(item.type) && !isClaimed && !isListingHidden(item));
     if (!canReceiveFinderAlert) {
       return res.status(404).json({ success: false, message: 'This item can no longer receive finder alerts.' });
     }
@@ -1904,7 +2145,18 @@ router.post('/anonymous-notify', async (req, res) => {
     };
 
     item.notifications.unshift(newNotification);
-    item.notifications = item.notifications.slice(0, 100);
+    const removedNotifications = item.notifications.splice(100);
+    try {
+      for (const notification of removedNotifications) {
+        await conversationPhotoStorage.removeFromConversation(notification.conversation);
+      }
+    } catch (error) {
+      console.error('Could not remove photos from an old finder conversation:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Could not save this finder alert because old conversation photos could not be removed.',
+      });
+    }
     saveItems(items);
     recordAttempt(finderAlertSenders, req.ip, FINDER_ALERT_SENDER_LIMIT);
     recordAttempt(finderAlertItems, String(item.id), FINDER_ALERT_ITEM_LIMIT);
@@ -1981,6 +2233,34 @@ router.get(
   })
 );
 
+function sendRegisteredConversationPhoto(role) {
+  return registeredConversationHandler(role, async (context, req, res) => {
+    const message = (context.conversation.messages || []).find((entry) => entry.id === req.params.messageId);
+    if (!message?.photo?.location || !conversationPhotoStorage.IMAGE_EXTENSIONS[message.photo.contentType]) {
+      return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    }
+    const photo = await conversationPhotoStorage.read(message.photo.location);
+    if (!photo) return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': message.photo.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(photo);
+  });
+}
+
+router.get(
+  '/registered-conversations/:conversationId/messages/:messageId/photo',
+  requireAuth,
+  sendRegisteredConversationPhoto('owner')
+);
+router.get(
+  '/registered-conversations/:conversationId/guest/messages/:messageId/photo',
+  sendRegisteredConversationPhoto('finder')
+);
+
 function sendRegisteredConversationMessage(role) {
   return registeredConversationHandler(role, async (context, req, res) => {
     const { conversation } = context;
@@ -1992,29 +2272,90 @@ function sendRegisteredConversationMessage(role) {
       return res.status(429).json({ success: false, message: 'Too many messages were sent. Please try again later.' });
     }
     const text = sanitizeString(req.body.text || '');
-    if (text.length < 1 || text.length > 500) {
-      return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+    if (text.length > 500 || (text.length < 1 && !req.file)) {
+      return res.status(400).json({ success: false, message: 'Add a message of up to 500 characters or attach a photo.' });
     }
-    conversation.messages.push({
+    if (req.file && !isValidImage(req.file)) {
+      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid image.' });
+    }
+
+    const message = {
       id: `msg-${crypto.randomUUID()}`,
       sender: role,
       text,
       createdAt: new Date().toISOString(),
-    });
-    conversation.messages = conversation.messages.slice(-500);
+    };
+    let uploadedPhotoLocation = null;
+    if (req.file) {
+      uploadedPhotoLocation = await conversationPhotoStorage.save(req.file, context.notification.id);
+      message.photo = {
+        location: uploadedPhotoLocation,
+        contentType: req.file.mimetype,
+      };
+    }
+
+    conversation.messages = Array.isArray(conversation.messages) ? conversation.messages : [];
+    conversation.messages.push(message);
+    const removedMessages = conversation.messages.splice(0, Math.max(0, conversation.messages.length - 500));
+    try {
+      await conversationPhotoStorage.removeFromMessages(removedMessages);
+    } catch (error) {
+      if (message.photo?.location) {
+        try {
+          await conversationPhotoStorage.remove(message.photo.location);
+        } catch (cleanupError) {
+          console.error('Could not remove a newly uploaded conversation photo after message failure:', cleanupError);
+        }
+      }
+      throw error;
+    }
     if (role === 'finder') context.notification.read = false;
-    saveItems(context.items);
-    await postgresStore.commitRequest();
+    try {
+      saveItems(context.items);
+      await postgresStore.commitRequest();
+    } catch (error) {
+      if (uploadedPhotoLocation) {
+        try {
+          await conversationPhotoStorage.remove(uploadedPhotoLocation);
+        } catch (cleanupError) {
+          console.error('Could not remove a conversation photo after its message failed to save:', cleanupError);
+        }
+      }
+      throw error;
+    }
+    recordAttempt(registeredConversationAttempts, senderKey, REGISTERED_CONVERSATION_MESSAGE_LIMIT);
     res.status(201).json(registeredConversationView(context));
   });
+}
+
+function uploadRegisteredConversationMessage(role) {
+  return [
+    authorizeRegisteredConversation(role),
+    (req, res, next) => {
+      const { conversation, notification } = req.registeredConversationContext;
+      if (conversation.status !== 'open') {
+        return res.status(409).json({ success: false, message: 'This conversation has been resolved.' });
+      }
+      const senderKey = `${notification.id}:${role}`;
+      if (isRateLimited(registeredConversationAttempts, senderKey, REGISTERED_CONVERSATION_MESSAGE_LIMIT)) {
+        return res.status(429).json({ success: false, message: 'Too many messages were sent. Please try again later.' });
+      }
+      next();
+    },
+    upload.single('photo'),
+    sendRegisteredConversationMessage(role),
+  ];
 }
 
 router.post(
   '/registered-conversations/:conversationId/messages',
   requireAuth,
-  sendRegisteredConversationMessage('owner')
+  ...uploadRegisteredConversationMessage('owner')
 );
-router.post('/registered-conversations/:conversationId/guest/messages', sendRegisteredConversationMessage('finder'));
+router.post(
+  '/registered-conversations/:conversationId/guest/messages',
+  ...uploadRegisteredConversationMessage('finder')
+);
 
 function confirmRegisteredConversation(role) {
   return registeredConversationHandler(role, async (context, req, res) => {
@@ -2626,7 +2967,7 @@ router.patch('/notifications/read', requireAuth, (req, res) => {
   res.json({ success: true, updatedCount });
 });
 
-router.delete('/notifications', requireAuth, (req, res) => {
+router.delete('/notifications', requireAuth, async (req, res) => {
   const notificationIds = req.body?.notificationIds;
   if (
     !Array.isArray(notificationIds) ||
@@ -2656,6 +2997,23 @@ router.delete('/notifications', requireAuth, (req, res) => {
   const claims = getClaims();
   const users = readJsonArray(USERS_FILE);
   let deletedCount = 0;
+
+  try {
+    for (const item of items) {
+      if (String(item.reportedBy) !== userId || !Array.isArray(item.notifications)) continue;
+      for (const notification of item.notifications) {
+        if (identities.has(`item:${item.id}:${notification.id}`)) {
+          await conversationPhotoStorage.removeFromConversation(notification.conversation);
+        }
+      }
+    }
+  } catch (error) {
+    console.error('Could not remove photos from a deleted finder conversation:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not delete the conversation photos. Please try again.',
+    });
+  }
 
   items.forEach((item) => {
     if (String(item.reportedBy) !== userId || !Array.isArray(item.notifications)) return;
@@ -2737,7 +3095,7 @@ router.get('/:id', (req, res) => {
   const item = items.find((i) => String(i.id) === String(req.params.id));
   const user = req.session?.user;
   const canViewPrivateFields = user && (user.role === 'admin' || (item && String(item.reportedBy) === String(user.id)));
-  if (!item || (item.type === 'registered' && !canViewPrivateFields)) {
+  if (!item || ((item.type === 'registered' || isListingHidden(item)) && !canViewPrivateFields)) {
     return res.status(404).json({ success: false, message: 'Item not found.' });
   }
 
@@ -2749,7 +3107,7 @@ router.get('/:id', (req, res) => {
   res.json({
     success: true,
     item: {
-      ...item,
+      ...withoutFlagIdentities(item),
       photo: resolvePhotoUrl(item),
       potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
     },
@@ -2775,7 +3133,7 @@ router.post('/:id/claim-requests', requireAuth, async (req, res) => {
 
   const items = getItems();
   const item = items.find((entry) => String(entry.id) === String(req.params.id));
-  if (!item || item.type !== 'found' || item.claimed) {
+  if (!item || item.type !== 'found' || item.claimed || isListingHidden(item)) {
     return res.status(404).json({ success: false, message: 'Found item is no longer available for a claim.' });
   }
 
@@ -2878,6 +3236,54 @@ router.post('/:id/claim-requests', requireAuth, async (req, res) => {
 });
 
 // POST /api/items - Create item report
+// Links every current match of `item` on both reports and queues a possible-match alert
+// for each lost-item owner. addMatchLink and createMatchNotification are idempotent
+// (one link and one alert per pair, ever), so running this again after an edit only
+// alerts about matches that are new. Mutates `items`; the caller saves them.
+function linkAndQueueMatchAlerts(item, items) {
+  const matches = findMatches(item, items);
+  const matchedAt = new Date().toISOString();
+  const users = readJsonArray(USERS_FILE);
+  const alerts = [];
+  for (const matchedItem of matches) {
+    const lostItem = item.type === 'lost' ? item : matchedItem;
+    const foundItem = item.type === 'found' ? item : matchedItem;
+    linkMatchedItems(lostItem, foundItem, matchedAt);
+    const student = getStudentReporter(lostItem, users);
+    if (student && createMatchNotification(lostItem, foundItem)) alerts.push({ student, lostItem, foundItem });
+  }
+  return { matches, alerts };
+}
+
+// Sends the queued alerts by email and Messenger. Call after saving, so a failed email
+// never loses the in-app notification.
+async function deliverMatchAlerts(alerts) {
+  for (const { student, lostItem, foundItem } of alerts) {
+    try {
+      await sendPossibleMatchEmail(student, lostItem, foundItem);
+    } catch (error) {
+      console.error('Possible-match notification email could not be sent:', error.message);
+    }
+    if (student.messengerPsid) {
+      messenger
+        .sendMessengerText(
+          student.messengerPsid,
+          `A found item may match your lost-item report "${lostItem.title}". Sign in to Back2You to review the possible match (${foundItem.title}, ${foundItem.refCode}).`
+        )
+        .catch((error) => console.error('Possible-match Messenger alert could not be sent:', error.message));
+    }
+  }
+}
+
+// Removes a report photo from wherever it is stored (local uploads or Supabase).
+async function deleteStoredItemPhoto(photo) {
+  if (typeof photo !== 'string' || !photo) return;
+  if (photo.startsWith('/uploads/')) {
+    fs.rmSync(path.join(UPLOADS_DIR, path.basename(photo)), { force: true });
+  }
+  if (supabaseStorage.objectKey(photo)) await supabaseStorage.deleteImage(photo);
+}
+
 router.post('/', upload.single('photo'), postgresStore.requestMiddleware(), validateItemReport, async (req, res) => {
   try {
     const items = getItems();
@@ -2976,45 +3382,13 @@ router.post('/', upload.single('photo'), postgresStore.requestMiddleware(), vali
     };
 
     items.unshift(newItem);
-    const matches = findMatches(newItem, items);
+    const { matches, alerts } = linkAndQueueMatchAlerts(newItem, items);
     const match = matches[0] || null;
-    const matchedAt = new Date().toISOString();
-    const emailNotifications = [];
-    const users = readJsonArray(USERS_FILE);
-
-    for (const matchedItem of matches) {
-      const lostItem = newItem.type === 'lost' ? newItem : matchedItem;
-      const foundItem = newItem.type === 'found' ? newItem : matchedItem;
-      linkMatchedItems(lostItem, foundItem, matchedAt);
-
-      const student = getStudentReporter(lostItem, users);
-      if (student) {
-        const notification = createMatchNotification(lostItem, foundItem);
-        if (notification) {
-          emailNotifications.push({ student, lostItem, foundItem });
-        }
-      }
-    }
 
     saveItems(items);
     recordAttempt(reportAttempts, reporterKey, reportLimit);
     await postgresStore.commitRequest();
-
-    for (const { student, lostItem, foundItem } of emailNotifications) {
-      try {
-        await sendPossibleMatchEmail(student, lostItem, foundItem);
-      } catch (error) {
-        console.error('Possible-match notification email could not be sent:', error.message);
-      }
-      if (student.messengerPsid) {
-        messenger
-          .sendMessengerText(
-            student.messengerPsid,
-            `A found item may match your lost-item report "${lostItem.title}". Sign in to Back2You to review the possible match (${foundItem.title}, ${foundItem.refCode}).`
-          )
-          .catch((error) => console.error('Possible-match Messenger alert could not be sent:', error.message));
-      }
-    }
+    await deliverMatchAlerts(alerts);
 
     const responseItem = { ...newItem };
     delete responseItem.submissionKey;
@@ -3052,7 +3426,7 @@ router.post('/:id/activity', requireRole('admin'), (req, res) => {
 });
 
 // PATCH /api/items/bulk - Apply a validated action to selected items.
-router.patch('/bulk', requireRole('admin'), (req, res) => {
+router.patch('/bulk', requireRole('admin'), async (req, res) => {
   const ids = Array.isArray(req.body.ids) ? req.body.ids.map(String).filter(Boolean) : [];
   const action = req.body.action;
   if (!ids.length || ids.length > 100)
@@ -3087,6 +3461,17 @@ router.patch('/bulk', requireRole('admin'), (req, res) => {
     });
     saveItems(items);
   } else {
+    try {
+      for (const item of selected) await conversationPhotoStorage.removeFromItem(item);
+      const claimsToDelete = getClaims().filter((claim) => ids.includes(String(claim.itemId)));
+      for (const claim of claimsToDelete) await conversationPhotoStorage.removeFromMessages(claim.messages);
+    } catch (error) {
+      console.error('Could not remove photos from items deleted by an administrator:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Could not delete the conversation photos. Please try again.',
+      });
+    }
     selected.forEach((item) => addItemActivity(item, req, 'Deleted', 'Bulk admin action.'));
     items = items.filter((item) => !ids.includes(String(item.id)));
     saveItems(items);
@@ -3136,7 +3521,7 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
     item.claimantProof = null;
     addItemActivity(item, req, 'Restored to active', 'Item status restored by moderator.');
     saveItems(items);
-    return res.json({ success: true, message: 'Item restored to active status.', item });
+    return res.json({ success: true, message: 'Item restored to active status.', item: withoutFlagIdentities(item) });
   }
 
   // Claiming item
@@ -3164,8 +3549,184 @@ router.patch('/:id/claim', requireAuth, async (req, res) => {
   res.json({
     success: true,
     message: `Item ${item.refCode} marked as claimed.`,
-    item,
+    item: withoutFlagIdentities(item),
   });
+});
+
+// POST /api/items/:id/flags - A signed-in student reports someone else's lost/found
+// listing. Distinct accounts are counted; at LISTING_FLAG_HIDE_THRESHOLD the listing is
+// hidden from the feed, stats, matching, item/QR lookups, finder alerts and claims.
+// The poster still sees it in My Reports. Flagger identities are never sent to anyone.
+router.post('/:id/flags', requireAuth, async (req, res) => {
+  const user = req.session.user;
+  const reason = String(req.body?.reason || '').trim();
+  const note = sanitizeString(req.body?.note || '');
+  if (!LISTING_FLAG_REASONS.includes(reason)) {
+    return res.status(400).json({ success: false, message: 'Choose why you are reporting this listing.' });
+  }
+  if (note.length > 300) {
+    return res.status(400).json({ success: false, message: 'Keep the note under 300 characters.' });
+  }
+
+  const items = getItems();
+  const item = items.find((entry) => String(entry.id) === String(req.params.id));
+  if (!item || !['lost', 'found'].includes(item.type)) {
+    return res.status(404).json({ success: false, message: 'Listing not found.' });
+  }
+  if (String(item.reportedBy) === String(user.id)) {
+    return res
+      .status(403)
+      .json({ success: false, message: 'You cannot report your own listing. Edit or delete it instead.' });
+  }
+  // Already flagged by this account: a friendly no-op. Not counted again, and it does
+  // not use up the account's rate limit.
+  if (listingFlags(item).some((flag) => String(flag.userId) === String(user.id))) {
+    return res.json({
+      success: true,
+      alreadyFlagged: true,
+      hidden: isListingHidden(item),
+      message: 'You already reported this listing. Thank you.',
+    });
+  }
+  const limitKey = `account:${user.id}`;
+  if (isRateLimited(listingFlagAttempts, limitKey, LISTING_FLAG_ACCOUNT_LIMIT)) {
+    return res
+      .status(429)
+      .json({ success: false, message: 'You have reported a lot of listings recently. Please try again later.' });
+  }
+
+  item.flags = [
+    ...listingFlags(item),
+    { id: `flag-${crypto.randomUUID()}`, userId: String(user.id), reason, note, createdAt: new Date().toISOString() },
+  ];
+  recordAttempt(listingFlagAttempts, limitKey, LISTING_FLAG_ACCOUNT_LIMIT);
+
+  const distinctFlaggers = new Set(item.flags.map((flag) => String(flag.userId))).size;
+  const justHidden = !isListingHidden(item) && distinctFlaggers >= LISTING_FLAG_HIDE_THRESHOLD;
+  if (justHidden) {
+    item.hiddenByFlags = true;
+    item.hiddenAt = new Date().toISOString();
+    // Logged as the community, not as the account that crossed the threshold.
+    addItemActivity(
+      item,
+      { session: { user: { id: 'community', fullName: 'Community reports', role: 'system' } } },
+      'Hidden after community reports',
+      `Reported by ${distinctFlaggers} students.`
+    );
+  }
+  saveItems(items);
+  await postgresStore.commitRequest();
+
+  res.status(201).json({
+    success: true,
+    hidden: isListingHidden(item),
+    message: justHidden
+      ? 'Thanks. Enough students reported this listing, so it is now hidden.'
+      : 'Thanks. Your report was recorded, and the poster will not see who sent it.',
+  });
+});
+
+// PATCH /api/items/:id - The reporter edits their own lost/found report in place.
+// Identity never changes: id, reference code (so the printed QR sticker keeps working),
+// type, reporter, created date, finder alerts, conversations, claims and existing match
+// links all stay on the same record. Only the editable fields below are replaced. After
+// saving, matching re-runs on the new details: newly matched lost-item owners get the
+// usual possible-match alert; pairs that were already alerted are not alerted again.
+// Accepts multipart (with an optional "photo" file, or removePhoto=true) or JSON.
+router.patch('/:id', requireAuth, upload.single('photo'), async (req, res) => {
+  try {
+    const items = getItems();
+    const item = items.find((entry) => String(entry.id) === String(req.params.id));
+    if (!item || !['lost', 'found'].includes(item.type)) {
+      return res.status(404).json({ success: false, message: 'Report not found.' });
+    }
+    if (String(item.reportedBy) !== String(req.session.user.id)) {
+      return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
+    }
+    if (isItemClaimed(item)) {
+      return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
+    }
+
+    const body = req.body || {};
+    const title = sanitizeString(body.title);
+    const category = sanitizeString(body.category);
+    const location = sanitizeString(body.location);
+    const desc = sanitizeString(body.desc);
+    const locationDetails = sanitizeString(body.locationDetails || '');
+    const verification = sanitizeString(body.verification || '');
+    const removePhoto = String(body.removePhoto || '') === 'true';
+    const errors = [];
+    if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
+    if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
+    if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
+    if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
+    if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
+    if (errors.length) {
+      return res.status(400).json({ success: false, message: errors[0], errors });
+    }
+    if (req.file && !isValidImage(req.file)) {
+      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
+    }
+
+    const limitKey = `account:${req.session.user.id}`;
+    if (isRateLimited(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT)) {
+      return res.status(429).json({ success: false, message: 'Too many edits in the last hour. Please try again later.' });
+    }
+
+    if (req.file) {
+      const moderation = await imageModeration.moderateImage(req.file);
+      if (!moderation.allowed) {
+        return res.status(422).json({
+          success: false,
+          message: `This photo could not be used${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
+        });
+      }
+    }
+
+    const next = { title, category, location, desc, locationDetails, verification };
+    const changed = Object.keys(next).filter((field) => (item[field] || '') !== next[field]);
+    const previousPhoto = item.photo || '';
+    let photoChanged = false;
+    if (req.file) {
+      item.photo = await saveUploadedImage(req.file);
+      photoChanged = true;
+    } else if (removePhoto && previousPhoto) {
+      item.photo = '';
+      photoChanged = true;
+    }
+    if (photoChanged) changed.push('photo');
+
+    if (!changed.length) {
+      return res.json({ success: true, message: 'No changes to save.', item: withoutFlagIdentities(item), newMatchCount: 0 });
+    }
+
+    Object.assign(item, next);
+    item.updatedAt = new Date().toISOString();
+    addItemActivity(item, req, 'Report edited', `Updated: ${changed.join(', ')}`);
+    const { matches, alerts } = linkAndQueueMatchAlerts(item, items);
+    saveItems(items);
+    recordAttempt(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT);
+    await postgresStore.commitRequest();
+    if (photoChanged && previousPhoto && previousPhoto !== item.photo) {
+      await deleteStoredItemPhoto(previousPhoto).catch((error) =>
+        console.error('Old report photo could not be removed:', error.message)
+      );
+    }
+    await deliverMatchAlerts(alerts);
+
+    const match = matches[0] || null;
+    res.json({
+      success: true,
+      message: 'Report updated.',
+      item: { ...withoutFlagIdentities(item), photo: resolvePhotoUrl(item) },
+      matchCount: matches.length,
+      newMatchCount: alerts.length,
+      potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
+    });
+  } catch (error) {
+    console.error('Report edit failed:', error.message);
+    res.status(500).json({ success: false, message: 'Could not save your changes. Please try again.' });
+  }
 });
 
 // PATCH /api/items/:id/registered - Update a student's registered belonging.
@@ -3227,12 +3788,21 @@ router.delete('/:id', requireAuth, async (req, res) => {
     });
   }
 
+  try {
+    await conversationPhotoStorage.removeFromItem(item);
+    const claimsToDelete = getClaims().filter((claim) => String(claim.itemId) === String(item.id));
+    for (const claim of claimsToDelete) await conversationPhotoStorage.removeFromMessages(claim.messages);
+  } catch (error) {
+    console.error('Could not remove photos from a deleted item conversation:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Could not delete the conversation photos. Please try again.',
+    });
+  }
+
   items = items.filter((i) => String(i.id) !== String(req.params.id));
   saveItems(items);
-  if (typeof item.photo === 'string' && item.photo.startsWith('/uploads/')) {
-    fs.rmSync(path.join(UPLOADS_DIR, path.basename(item.photo)), { force: true });
-  }
-  if (supabaseStorage.objectKey(item.photo)) await supabaseStorage.deleteImage(item.photo);
+  await deleteStoredItemPhoto(item.photo);
   saveClaims(getClaims().filter((claim) => String(claim.itemId) !== String(item.id)));
 
   res.json({ success: true, message: 'Item report deleted.' });
