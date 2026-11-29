@@ -320,15 +320,14 @@
     background-color 140ms ease,
     border-color 140ms ease;
 }
-/* Only the code is underlined (it still reads as a link); "QR" is a small chip. */
+/* No underline anywhere in the pill: the border, tint, hover fill and "QR" chip already
+   show it is clickable. Set on the parts too, so no rule on the pill can bring it back. */
 :root .listing-card .listing-ref-code {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.15em;
+  text-decoration: none;
 }
 :root .listing-card .listing-ref-action {
   flex: none;
