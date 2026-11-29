@@ -102,32 +102,17 @@
 /* ── 3. Feed updates: filters, pagination, search ───────────────────────── */
 
 /* Each re-render replaces #itemsGrid's children, and fresh elements start
-   their animation automatically, so no JS is needed. A tiny stagger over the
-   first six cards reads as "new results" without delaying the rest.
-   fill-mode: backwards (not both) so nothing is held afterwards, letting the
-   hover transform and the match highlight work normally. */
+   their animation automatically, so no JS is needed. The whole list fades in
+   together in 150ms with a 4px settle: no per-card stagger, so a tab switch
+   never waits on the last card. fill-mode: backwards (not both) so nothing is
+   held afterwards, letting the hover transform and the match highlight work. */
 #itemsGrid > :not(.skeleton-card):not(.item-card--highlight) {
-  animation: feed-in var(--motion-base) var(--ease-out) backwards;
-}
-#itemsGrid > :nth-child(2) {
-  animation-delay: 20ms;
-}
-#itemsGrid > :nth-child(3) {
-  animation-delay: 40ms;
-}
-#itemsGrid > :nth-child(4) {
-  animation-delay: 60ms;
-}
-#itemsGrid > :nth-child(5) {
-  animation-delay: 80ms;
-}
-#itemsGrid > :nth-child(n + 6) {
-  animation-delay: 100ms;
+  animation: feed-in var(--motion-fast) var(--ease-out) backwards;
 }
 @keyframes feed-in {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
 }
 

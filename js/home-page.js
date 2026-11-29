@@ -655,10 +655,12 @@ function startReport(type) {
   document.getElementById('itemForm').scrollIntoView({ behavior: 'smooth' });
 }
 
+// While a request is in flight: dim the cards already on screen (CSS delays the dim by
+// 80ms, so fast responses never flicker) or, with nothing to keep, show skeleton cards.
 function showItemsLoading(grid) {
   grid.setAttribute('aria-busy', 'true');
-  if (grid.querySelector('.project-card')) {
-    grid.classList.remove('is-loading');
+  if (grid.querySelector('.project-card:not(.skeleton-card)')) {
+    grid.classList.add('is-loading');
     return;
   }
   grid.innerHTML =
@@ -716,11 +718,31 @@ window.openItemDetails = function openItemDetails(id) {
   fetchAndRenderItems();
 };
 
+// Results per query (filter + location + search), so switching back to a tab shows its
+// list instantly while a fresh copy loads. Only tab switches read it ({ fromCache: true });
+// every other refresh (search, sign-in/out, edit, delete, flag...) clears it first, so a
+// cached list never outlives a change.
+const feedCache = new Map();
+
+function showItems(items) {
+  loadedItems = sortItems(items);
+  if (pendingStartPage) {
+    currentPage = pendingStartPage;
+    pendingStartPage = null;
+  }
+  renderItemsGrid(loadedItems);
+  syncFeedUrl();
+  if (pendingScrollItemId) {
+    scrollToAndHighlightItem(pendingScrollItemId);
+    pendingScrollItemId = null;
+  }
+}
+
 async function fetchAndRenderItems(options = {}) {
   const requestId = ++itemsRequestId;
   if (!options.keepPage) currentPage = 1;
+  if (!options.fromCache) feedCache.clear();
   const grid = document.getElementById('itemsGrid');
-  showItemsLoading(grid);
   const search = document.getElementById('searchInput').value.trim();
   const params = new URLSearchParams();
 
@@ -736,8 +758,18 @@ async function fetchAndRenderItems(options = {}) {
   if (currentLocationFilter) params.append('location', currentLocationFilter);
   if (search) params.append('search', search);
 
+  const cacheKey = params.toString();
+  const cached = options.fromCache ? feedCache.get(cacheKey) : null;
+  // Cached: show it now and refresh quietly. Otherwise: dim the old cards or show skeletons.
+  if (cached) {
+    grid.classList.remove('is-loading'); // an earlier, slower request may have dimmed it
+    showItems(cached.items);
+  } else {
+    showItemsLoading(grid);
+  }
+
   try {
-    const res = await fetch(`/api/items?${params.toString()}`);
+    const res = await fetch(`/api/items?${cacheKey}`);
     // A newer search or filter change has started; its result wins.
     if (requestId !== itemsRequestId) return;
     if (res.status === 401 && isPrivateFeedFilter()) {
@@ -750,20 +782,14 @@ async function fetchAndRenderItems(options = {}) {
     const data = await res.json();
     if (requestId !== itemsRequestId) return;
     if (!data.success) throw new Error(data.message || 'Could not load items.');
-    loadedItems = sortItems(data.items);
-    if (pendingStartPage) {
-      currentPage = pendingStartPage;
-      pendingStartPage = null;
-    }
-    renderItemsGrid(loadedItems);
-    syncFeedUrl();
-    if (pendingScrollItemId) {
-      scrollToAndHighlightItem(pendingScrollItemId);
-      pendingScrollItemId = null;
-    }
+    const signature = JSON.stringify(data.items);
+    feedCache.set(cacheKey, { items: data.items, signature });
+    // The cached list is already on screen: re-render (same page) only if something changed.
+    if (!cached || cached.signature !== signature) showItems(data.items);
     fetchStats();
   } catch (err) {
-    if (requestId === itemsRequestId) showItemsError(grid);
+    // A failed background refresh keeps the cached list rather than replacing it with an error.
+    if (requestId === itemsRequestId && !cached) showItemsError(grid);
   } finally {
     if (requestId === itemsRequestId) {
       grid.removeAttribute('aria-busy');
@@ -1476,8 +1502,8 @@ function updateFilterUi() {
 function setFilter(filter) {
   currentFilter = filter;
   currentPage = 1;
-  updateFilterUi();
-  fetchAndRenderItems();
+  updateFilterUi(); // the chip turns active right away, before any network
+  fetchAndRenderItems({ fromCache: true });
 }
 
 function setLocationFilter(loc) {
