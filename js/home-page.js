@@ -922,15 +922,16 @@ function renderItemsGrid(items) {
         badgeHtml = '<span class="item-badge badge-found">Found</span>';
       }
 
-      // Potential Match: a slim pill in the card header (default), or the original button in
+      // Potential Match: the original shimmering badge, in the card header (default) or in
       // the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
       let matchPillHtml = '';
       const showMatch = item.potentialMatch && currentUser && !(currentFilter === 'mine' && item.ownerSummary);
-      if (showMatch && MATCH_PLACEMENT === 'header') {
-        matchPillHtml = `<button type="button" class="listing-match-pill" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" title="View the potential match" aria-label="View potential match for ${escapeHtml(item.title)}"><svg class="listing-match-pill-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg>Potential match</button>`;
-      } else if (showMatch) {
-        matchBadgeHtml = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+      if (showMatch) {
+        // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
+        const badge = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+        if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
+        else matchBadgeHtml = badge;
       }
 
       // Admins and the reporter can both remove a report, lost/found/claimed alike -
