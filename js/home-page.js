@@ -916,14 +916,17 @@ function renderItemsGrid(items) {
       // counters use in My Reports), so it never needs a row of its own.
       const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
       const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) : flagBtnHtml;
-      // Footer: the shared status row on every card. In My Reports it is followed by the
-      // owner action bar (every card has one); elsewhere the optional card actions
-      // (Potential Match, Remove) come first, so the status row is always the last line
-      // and lines up across a row whether or not a card has actions.
+      // Footer, the same order on every card: the shared status row, then a compact action
+      // bar at the very bottom. My Reports uses the owner bar (Mark returned / Edit / ⋯);
+      // other views show it only when there is something to do (Potential Match on the
+      // left, Remove pinned right on your own reports).
       const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
-      const footerHtml = isMyReportsView
-        ? `<div class="listing-footer">${statusRowHtml}${myReportActionsHtml(item)}</div>`
-        : `<div class="listing-footer">${actionsHtml ? `<div class="card-actions listing-actions">${actionsHtml}</div>` : ''}${statusRowHtml}</div>`;
+      const actionBarHtml = isMyReportsView
+        ? myReportActionsHtml(item)
+        : actionsHtml
+          ? `<div class="card-actions listing-actions listing-action-bar">${actionsHtml}</div>`
+          : '';
+      const footerHtml = `<div class="listing-footer">${statusRowHtml}${actionBarHtml}</div>`;
 
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl

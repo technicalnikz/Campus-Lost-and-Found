@@ -1875,34 +1875,66 @@ button.my-report-count:focus-visible {
 }
 
 /* ── Report a listing (community flags) ── */
-/* Muted on purpose: a rare action that should not compete with the card. */
+/* A slim outlined button: clearly clickable, but quieter than the card's main actions. */
 :root .listing-card .listing-flag-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
   min-height: 2rem;
   margin-left: auto;
-  border-color: transparent;
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--control-border, var(--border));
+  border-radius: 6px;
+  background: transparent;
   color: var(--text-muted);
   font-size: 0.75rem;
   font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
 }
 :root .listing-card .listing-flag-btn:not(:disabled):hover {
-  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.35));
+  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.45));
+  background: var(--badge-lost-bg, rgba(239, 68, 68, 0.08));
   color: var(--badge-lost-fg, #f87171);
 }
 :root .listing-card .listing-flag-btn:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
 }
-/* In the status row it is a slim trailing link, not a full-height button. */
+/* In the status row it keeps the row slim. */
 :root .listing-card .listing-status-row .listing-flag-btn {
   min-height: 1.5rem;
-  padding: 0.1rem 0.4rem;
 }
+/* Already reported: dashed outline, not clickable. */
 :root .listing-card .listing-flag-btn:disabled {
+  border-style: dashed;
   cursor: default;
   opacity: 0.75;
+}
+
+/* ── Bottom action bar on public cards (Potential Match, Remove on your own reports) ──
+   Same height and type as the My Reports owner bar, always the card's last line. */
+:root .listing-card .listing-footer .listing-action-bar {
+  align-items: center;
+  gap: 0.5rem !important;
+  margin-top: 0;
+}
+:root .listing-card .listing-action-bar .btn-del,
+:root .listing-card .listing-action-bar .potential-match-badge {
+  height: 2rem;
+  min-height: 2rem;
+  font-size: 0.8125rem;
+}
+/* Compact and pinned right; overrides the phone rule that stretches .card-actions buttons. */
+:root .listing-card .listing-action-bar .btn-del {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0 0.85rem !important;
+  border-radius: 8px;
 }
 .flag-reasons {
   display: grid;
@@ -1975,6 +2007,12 @@ button.my-report-count:focus-visible {
   :root .listing-card .listing-flag-btn {
     min-height: 2.5rem;
     padding-inline: 0.6rem;
+  }
+  /* Thumb-sized bottom bar, matching the My Reports owner bar on phones. */
+  :root .listing-card .listing-action-bar .btn-del,
+  :root .listing-card .listing-action-bar .potential-match-badge {
+    height: 2.25rem;
+    min-height: 2.25rem;
   }
   /* Still thumb-sized in the slim status row, and every status row is the same height. */
   :root .listing-card .listing-status-row .listing-flag-btn {
