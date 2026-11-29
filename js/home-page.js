@@ -241,7 +241,6 @@ async function checkAuthSession() {
       if (!matchesCache) renderAuthenticatedHeader(currentUser);
       fetchMyBelongingsCount();
       loadMyNotifications();
-      checkPendingReview();
       // The initial feed request already used the confirmed cached session when available.
       if (!matchesCache) fetchAndRenderItems({ keepPage: true });
 
@@ -3656,7 +3655,7 @@ async function confirmClaimThread() {
     if (data.claim.status === 'approved' || data.claim.status === 'returned') {
       showToast(isRegisteredConversation ? 'The return is confirmed by both people.' : 'Item marked as claimed.');
       if (!isRegisteredConversation) fetchAndRenderItems();
-      checkPendingReview({ force: true });
+      checkPendingReview();
     }
   } catch (error) {
     showToast(error.message || 'Network error. Please try again.', true);
@@ -5073,22 +5072,15 @@ function confirmItemReturned() {
 }
 
 // ── App-experience review: a one-time prompt once a resolved item surfaces a pending
-// review for this user (see GET /api/items/reviews/pending). It's pushed right after
-// this user confirms "item received/returned" (see confirmClaimThread), since that's
-// the moment it's actually relevant. The auth-check call on page load is just a
-// fallback for the OTHER party, who confirmed earlier and never got that push - it's
-// capped to once per browser session (sessionStorage) so it doesn't re-ask on every
-// page navigation once it's been skipped. ──
+// review for this user (see GET /api/items/reviews/pending). Triggered only right after
+// this user confirms "item received/returned" (see confirmClaimThread) - not on every
+// page load/login, so it never re-asks about older resolved items the user skipped. ──
 let appReviewPending = null;
 let appReviewRating = 0;
 let appReviewTags = new Set();
 
-async function checkPendingReview({ force = false } = {}) {
+async function checkPendingReview() {
   if (!currentUser || currentUser.role === 'admin') return;
-  if (!force) {
-    if (sessionStorage.getItem('appReviewChecked') === '1') return;
-    sessionStorage.setItem('appReviewChecked', '1');
-  }
   try {
     const res = await fetch('/api/items/reviews/pending');
     if (!res.ok) return;
