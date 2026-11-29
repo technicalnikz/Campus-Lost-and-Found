@@ -904,13 +904,18 @@ router.patch('/claims/:claimId/seen', requireRole('admin'), (req, res) => {
 // DELETE /api/items/claims/:claimId - Admin cleanup of a claim record. Only removes
 // the claim itself; an item the claim already marked claimed stays claimed, since
 // deleting the record isn't the same as undoing a handover that may have happened.
-router.delete('/claims/:claimId', requireRole('admin'), (req, res) => {
-  const claims = getClaims();
-  const index = claims.findIndex((entry) => entry.id === req.params.claimId);
-  if (index === -1) return res.status(404).json({ success: false, message: 'Claim not found.' });
-  claims.splice(index, 1);
-  saveClaims(claims);
-  res.json({ success: true, message: 'Claim deleted.' });
+router.delete('/claims/:claimId', requireRole('admin'), async (req, res, next) => {
+  try {
+    const claims = getClaims();
+    const index = claims.findIndex((entry) => entry.id === req.params.claimId);
+    if (index === -1) return res.status(404).json({ success: false, message: 'Claim not found.' });
+    await conversationPhotoStorage.removeFromMessages(claims[index].messages);
+    claims.splice(index, 1);
+    saveClaims(claims);
+    res.json({ success: true, message: 'Claim deleted.' });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // POST /api/items/broadcast - Send an admin announcement to registered students and employees.
@@ -1393,11 +1398,12 @@ const CLAIM_THREAD_TTL_MS = 24 * 60 * 60 * 1000;
 function pruneClaimThread(claim, now = Date.now()) {
   if (claim.status !== 'approved' || !Array.isArray(claim.messages) || !claim.messages.length) return false;
   if (now - Date.parse(claim.reviewedAt || claim.createdAt) <= CLAIM_THREAD_TTL_MS) return false;
+  const removedMessages = claim.messages;
   claim.messages = [];
-  return true;
+  return removedMessages;
 }
 
-function loadClaimThread(req, res) {
+async function loadClaimThread(req, res) {
   const claims = getClaims();
   const claim = claims.find((entry) => entry.id === req.params.claimId);
   const items = getItems();
@@ -1419,7 +1425,9 @@ function loadClaimThread(req, res) {
   claim.messages = Array.isArray(claim.messages) ? claim.messages : [];
   claim.confirmations = Array.isArray(claim.confirmations) ? claim.confirmations : [];
   claim.lastReadAt = claim.lastReadAt && typeof claim.lastReadAt === 'object' ? claim.lastReadAt : {};
-  let changed = pruneClaimThread(claim);
+  const removedMessages = pruneClaimThread(claim);
+  let changed = Boolean(removedMessages);
+  if (removedMessages) await conversationPhotoStorage.removeFromMessages(removedMessages);
   // Loading the thread at all - whether to read it, send a message or confirm -
   // means you've seen everything in it so far, so the unread-messages bell
   // notification clears the moment you open the conversation.
@@ -1435,6 +1443,20 @@ function loadClaimThread(req, res) {
   return { claims, claim, items, item, me, other };
 }
 
+async function authorizeClaimThreadMessage(req, res, next) {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    if (context.claim.status === 'approved' || context.claim.status === 'returned') {
+      return res.status(409).json({ success: false, message: 'This claim is complete. The conversation is read-only.' });
+    }
+    req.claimThreadContext = context;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
 function claimThreadView(claim, item, me, other) {
   return {
     success: true,
@@ -1446,6 +1468,13 @@ function claimThreadView(claim, item, me, other) {
       text: entry.text,
       mine: String(entry.senderId) === String(me.id),
       createdAt: entry.createdAt,
+      ...(entry.photo?.location
+        ? {
+            photoUrl: `/api/items/claims/${encodeURIComponent(claim.id)}/thread/messages/${encodeURIComponent(
+              entry.id
+            )}/photo`,
+          }
+        : {}),
     })),
     confirmedByMe: claim.confirmations.includes(String(me.id)),
     confirmedByOther: claim.confirmations.includes(String(other.id)),
@@ -1453,34 +1482,100 @@ function claimThreadView(claim, item, me, other) {
 }
 
 // GET /api/items/claims/:claimId/thread - Load the conversation for a claim.
-router.get('/claims/:claimId/thread', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claim, item, me, other } = context;
-  res.json(claimThreadView(claim, item, me, other));
+router.get('/claims/:claimId/thread', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const { claim, item, me, other } = context;
+    res.json(claimThreadView(claim, item, me, other));
+  } catch (error) {
+    next(error);
+  }
 });
 
 // POST /api/items/claims/:claimId/thread/messages - Send a message in the conversation.
-router.post('/claims/:claimId/thread/messages', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claims, claim, item, me, other } = context;
-  if (claim.status === 'approved' || claim.status === 'returned') {
-    return res.status(409).json({ success: false, message: 'This claim is complete. The conversation is read-only.' });
+router.post(
+  '/claims/:claimId/thread/messages',
+  requireAuth,
+  authorizeClaimThreadMessage,
+  upload.single('photo'),
+  async (req, res, next) => {
+    let uploadedPhotoLocation = null;
+    try {
+      const context = req.claimThreadContext;
+      const { claims, claim, item, me, other } = context;
+      const text = sanitizeString(req.body.text || '');
+      if (text.length > 500) {
+        return res.status(400).json({ success: false, message: 'Message must be 500 characters or fewer.' });
+      }
+      if (text.length < 1 && !req.file) {
+        return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+      }
+      if (req.file && !isValidImage(req.file)) {
+        return res.status(400).json({ success: false, message: 'The uploaded file is not a valid image.' });
+      }
+
+      const message = {
+        id: `msg-${crypto.randomUUID()}`,
+        senderId: me.id,
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      if (req.file) {
+        uploadedPhotoLocation = await conversationPhotoStorage.save(req.file, claim.id);
+        message.photo = { location: uploadedPhotoLocation, contentType: req.file.mimetype };
+      }
+      claim.messages.push(message);
+      try {
+        saveClaims(claims);
+        await postgresStore.commitRequest();
+      } catch (error) {
+        if (uploadedPhotoLocation) {
+          try {
+            await conversationPhotoStorage.remove(uploadedPhotoLocation);
+          } catch (cleanupError) {
+            console.error('Could not remove a claim conversation photo after its message failed to save:', cleanupError);
+          }
+        }
+        throw error;
+      }
+      res.status(201).json(claimThreadView(claim, item, me, other));
+    } catch (error) {
+      next(error);
+    }
   }
-  const text = sanitizeString(req.body.text || '');
-  if (text.length < 1 || text.length > 500) {
-    return res.status(400).json({ success: false, message: 'Message must be 1-500 characters.' });
+);
+
+router.get('/claims/:claimId/thread/messages/:messageId/photo', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const message = context.claim.messages.find((entry) => entry.id === req.params.messageId);
+    if (!message?.photo?.location || !conversationPhotoStorage.IMAGE_EXTENSIONS[message.photo.contentType]) {
+      return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    }
+    const photo = await conversationPhotoStorage.read(message.photo.location);
+    if (!photo) return res.status(404).json({ success: false, message: 'Conversation photo not found.' });
+    res.set({
+      'Cache-Control': 'private, no-store',
+      'Content-Type': message.photo.contentType,
+      'X-Content-Type-Options': 'nosniff',
+    });
+    res.send(photo);
+  } catch (error) {
+    next(error);
   }
-  claim.messages.push({ id: `msg-${crypto.randomUUID()}`, senderId: me.id, text, createdAt: new Date().toISOString() });
-  saveClaims(claims);
-  res.status(201).json(claimThreadView(claim, item, me, other));
 });
 
 // POST /api/items/claims/:claimId/thread/confirm - Confirm the item has been handed over.
 // Once both the claimant and the finder have confirmed, the item is marked claimed.
-router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res) => {
-  const context = loadClaimThread(req, res);
+router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res, next) => {
+  let context;
+  try {
+    context = await loadClaimThread(req, res);
+  } catch (error) {
+    return next(error);
+  }
   if (!context) return;
   const { claims, claim, items, item, me, other } = context;
   if (!claim.confirmations.includes(String(me.id))) claim.confirmations.push(String(me.id));
@@ -1533,18 +1628,23 @@ router.post('/claims/:claimId/thread/confirm', requireAuth, async (req, res) => 
 // DELETE /api/items/claims/:claimId/thread - Clear the conversation once it's resolved.
 // The claim record itself (and the item's claimed status) is kept; only the back-and-forth
 // messages are wiped, since either side may ask for this once the handover is done.
-router.delete('/claims/:claimId/thread', requireAuth, (req, res) => {
-  const context = loadClaimThread(req, res);
-  if (!context) return;
-  const { claims, claim } = context;
-  if (claim.status !== 'approved') {
-    return res
-      .status(409)
-      .json({ success: false, message: 'The conversation can be deleted once the claim is resolved.' });
+router.delete('/claims/:claimId/thread', requireAuth, async (req, res, next) => {
+  try {
+    const context = await loadClaimThread(req, res);
+    if (!context) return;
+    const { claims, claim } = context;
+    if (claim.status !== 'approved') {
+      return res
+        .status(409)
+        .json({ success: false, message: 'The conversation can be deleted once the claim is resolved.' });
+    }
+    await conversationPhotoStorage.removeFromMessages(claim.messages);
+    claim.messages = [];
+    saveClaims(claims);
+    res.json({ success: true, message: 'Conversation deleted.' });
+  } catch (error) {
+    next(error);
   }
-  claim.messages = [];
-  saveClaims(claims);
-  res.json({ success: true, message: 'Conversation deleted.' });
 });
 
 // Inbox entry describing both directions of a meetup for one person.
@@ -3271,6 +3371,8 @@ router.patch('/bulk', requireRole('admin'), async (req, res) => {
   } else {
     try {
       for (const item of selected) await conversationPhotoStorage.removeFromItem(item);
+      const claimsToDelete = getClaims().filter((claim) => ids.includes(String(claim.itemId)));
+      for (const claim of claimsToDelete) await conversationPhotoStorage.removeFromMessages(claim.messages);
     } catch (error) {
       console.error('Could not remove photos from items deleted by an administrator:', error);
       return res.status(500).json({
@@ -3596,6 +3698,8 @@ router.delete('/:id', requireAuth, async (req, res) => {
 
   try {
     await conversationPhotoStorage.removeFromItem(item);
+    const claimsToDelete = getClaims().filter((claim) => String(claim.itemId) === String(item.id));
+    for (const claim of claimsToDelete) await conversationPhotoStorage.removeFromMessages(claim.messages);
   } catch (error) {
     console.error('Could not remove photos from a deleted item conversation:', error);
     return res.status(500).json({

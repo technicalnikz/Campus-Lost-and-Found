@@ -905,13 +905,16 @@ async function eraseStudentData(user) {
   const anonymisedItemIds = new Set(
     keptItems.filter((item) => item.reportedBy === 'guest').map((item) => String(item.id))
   );
-  const claims = readJsonArray(CLAIMS_FILE).filter((claim) => {
+  const allClaims = readJsonArray(CLAIMS_FILE);
+  const claimsToRemove = allClaims.filter((claim) => {
     const isClaimant = String(claim.claimantId) === userId;
     // Undecided claims by them, and claims tied to a lost report that no longer exists.
-    if (isClaimant && claim.status === 'pending') return false;
-    if (claim.status === 'pending' && removedItemIds.has(String(claim.lostItemId))) return false;
-    return true;
+    if (isClaimant && claim.status === 'pending') return true;
+    if (claim.status === 'pending' && removedItemIds.has(String(claim.lostItemId))) return true;
+    return false;
   });
+  const claims = allClaims.filter((claim) => !claimsToRemove.includes(claim));
+  for (const claim of claimsToRemove) await conversationPhotoStorage.removeFromMessages(claim.messages);
   claims.forEach((claim) => {
     const isClaimant = String(claim.claimantId) === userId;
     if (isClaimant) {

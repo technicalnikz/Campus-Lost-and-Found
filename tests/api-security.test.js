@@ -1765,6 +1765,7 @@ test('completed claim conversations are read-only and preserve their message his
 
   const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
   const claimantCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const adminCookie = await login('admin@cspc.edu.ph', adminPassword);
   const pair = {
     title: 'Claim conversation test backpack',
     category: 'Others',
@@ -1803,6 +1804,43 @@ test('completed claim conversations are read-only and preserve their message his
   });
   assert.equal(messageResponse.status, 201);
 
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const photoForm = new FormData();
+  photoForm.set('photo', new Blob([pngBytes], { type: 'image/png' }), 'claim-proof.png');
+  const photoResponse = await fetch(`${baseUrl}/api/items/claims/${claim.id}/thread/messages`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie },
+    body: photoForm,
+  });
+  assert.equal(photoResponse.status, 201);
+  const photoThread = await photoResponse.json();
+  const photoMessage = photoThread.messages.at(-1);
+  assert.equal(photoMessage.text, '');
+  assert.match(photoMessage.photoUrl, /\/claims\/[^/]+\/thread\/messages\/msg-[^/]+\/photo$/);
+
+  const photoReadResponse = await fetch(`${baseUrl}${photoMessage.photoUrl}`, {
+    headers: { Cookie: ownerCookie },
+  });
+  assert.equal(photoReadResponse.status, 200);
+  assert.match(photoReadResponse.headers.get('cache-control') || '', /private.*no-store/);
+  assert.match(photoReadResponse.headers.get('content-type') || '', /^image\/png/);
+  assert.deepEqual(Buffer.from(await photoReadResponse.arrayBuffer()), pngBytes);
+
+  const otherPartyThreadResponse = await fetch(`${baseUrl}/api/items/claims/${claim.id}/thread`, {
+    headers: { Cookie: claimantCookie },
+  });
+  assert.equal(otherPartyThreadResponse.status, 200);
+  const otherPartyThread = await otherPartyThreadResponse.json();
+  assert.equal(otherPartyThread.messages.at(-1).photoUrl, photoMessage.photoUrl);
+
+  const unrelatedPhotoResponse = await fetch(`${baseUrl}${photoMessage.photoUrl}`, {
+    headers: { Cookie: adminCookie },
+  });
+  assert.equal(unrelatedPhotoResponse.status, 404);
+
   for (const cookie of [claimantCookie, ownerCookie]) {
     const confirmationResponse = await fetch(`${baseUrl}/api/items/claims/${claim.id}/thread/confirm`, {
       method: 'POST',
@@ -1824,8 +1862,9 @@ test('completed claim conversations are read-only and preserve their message his
   });
   const reopenedThread = await reopenedThreadResponse.json();
   assert.equal(reopenedThread.claim.status, 'approved');
-  assert.equal(reopenedThread.messages.length, 2);
+  assert.equal(reopenedThread.messages.length, 3);
   assert.ok(reopenedThread.messages.some((message) => message.text === 'I have the backpack ready for handover.'));
+  assert.equal(reopenedThread.messages.at(-1).photoUrl, photoMessage.photoUrl);
 });
 
 test('rejected claims restore availability and notify the claimant', async () => {
