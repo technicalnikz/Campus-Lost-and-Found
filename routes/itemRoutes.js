@@ -367,22 +367,20 @@ function saveReviews(reviews) {
   writeJsonArray(REVIEWS_FILE, reviews);
 }
 
-// Whether this user was party to the resolution of this (now-claimed) item: either
-// the person who reported it, or the claimant on a claim approved for it. Covers every
-// path that marks an item claimed (mutual confirmation, admin approval, bulk actions,
-// a reporter's own "mark as claimed") without hard-coding each one separately.
+// Whether this user was party to a claim on this (now-claimed) item that was resolved
+// through mutual confirmation in the claim conversation - the "Confirm item
+// received/returned" button. That's deliberately the only path this review prompt
+// follows up on; an admin approval, a bulk status change, or the reporter's own "mark
+// as claimed" shortcut never set claim.reviewedBy to this, so none of them qualify.
 function reviewEligibleRole(item, claims, userId) {
-  const itemClaims = claims.filter((claim) => String(claim.itemId) === String(item.id));
-  if (String(item.reportedBy) === userId) {
-    // A claim can still be under negotiation (pending) even after the reporter's own
-    // "mark as claimed" shortcut flips item.status - don't prompt for a review until
-    // that claim is actually resolved (approved or rejected), i.e. the other party has
-    // had their chance to confirm the handover.
-    const hasUnresolvedClaim = itemClaims.some((claim) => claim.status === 'pending');
-    return hasUnresolvedClaim ? null : 'reporter';
-  }
-  const claimed = itemClaims.some((claim) => claim.status === 'approved' && String(claim.claimantId) === userId);
-  return claimed ? 'claimant' : null;
+  const confirmedClaim = claims.find(
+    (claim) =>
+      String(claim.itemId) === String(item.id) && claim.status === 'approved' && claim.reviewedBy === 'mutual-confirmation'
+  );
+  if (!confirmedClaim) return null;
+  if (String(item.reportedBy) === userId) return 'reporter';
+  if (String(confirmedClaim.claimantId) === userId) return 'claimant';
+  return null;
 }
 
 function addItemActivity(item, req, action, notes = '') {
