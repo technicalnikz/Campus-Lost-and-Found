@@ -352,16 +352,16 @@
   :root #items .listing-card .listing-body > .my-report-panel {
     grid-column: 1 / -1;
   }
-  /* 44px touch targets on phones. */
+  /* Slim but still thumb-friendly on phones: 36px buttons, 26px counters. */
   .my-report-btn,
   :root .my-report-more-btn {
-    height: 2.75rem;
+    height: 2.25rem;
   }
   :root .my-report-more-btn {
-    width: 2.75rem;
+    width: 2.25rem;
   }
   .my-report-count {
-    height: 2rem;
+    height: 1.625rem;
   }
 }
 
