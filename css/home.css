@@ -1799,9 +1799,9 @@ button.my-report-count:focus-visible {
 /* Actions: main action + Edit share the row; Delete is in the "⋯" menu. */
 .my-report-actions {
   display: flex;
-  align-items: stretch;
-  gap: 0.4rem;
+  gap: 0.5rem;
 }
+/* Two equal, slim buttons: neutral Edit/Reopen and a subtle danger-outline Delete. */
 .my-report-btn {
   display: inline-flex;
   flex: 1 1 0;
@@ -1809,66 +1809,54 @@ button.my-report-count:focus-visible {
   justify-content: center;
   min-width: 0;
   height: 2rem;
-  padding: 0 0.65rem;
+  padding: 0 0.75rem;
   border: 1px solid var(--control-border, var(--border));
   border-radius: 8px;
   background: transparent;
-  color: var(--blue-main);
+  color: var(--text-main);
   font: inherit;
   font-size: 0.8125rem;
-  font-weight: 700;
+  font-weight: 650;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .my-report-btn:hover {
   background: var(--option-hover, rgba(59, 130, 246, 0.1));
 }
-/* The main action gets a little more of the row than Edit, so its longer label breathes. */
-.my-report-btn--primary {
-  flex-grow: 1.4;
+.my-report-btn--danger {
+  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.4));
+  color: var(--badge-lost-fg, #dc2626);
 }
-.my-report-btn--primary,
-.my-report-btn--primary:hover {
-  border-color: transparent;
-  background: var(--pill-active-bg, #1d4ed8);
-  color: var(--pill-active-fg, #ffffff);
+.my-report-btn--danger:hover {
+  background: var(--badge-lost-bg, rgba(239, 68, 68, 0.1));
 }
-.my-report-btn--primary:hover {
-  filter: brightness(1.08);
-}
-.my-report-btn:focus-visible,
-:root .my-report-more-btn:focus-visible {
+.my-report-btn:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
 }
-.my-report-more {
-  flex: none;
-}
-:root .my-report-more-btn {
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  padding: 0;
-  border: 1px solid var(--control-border, var(--border));
-  border-radius: 8px;
-  background: transparent;
+/* Edit dialog: quiet manual "returned" link, on the left of Cancel / Save. */
+/* Its own row above Cancel / Save, so the two buttons never wrap apart. */
+.edit-report-returned {
+  flex-basis: 100%;
+  margin-right: auto;
+  padding: 0.25rem 0;
+  border: 0;
+  background: none;
   color: var(--text-muted);
-  font-size: 1.1rem;
-  line-height: 1;
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   cursor: pointer;
 }
-:root .my-report-more-btn:hover,
-:root .my-report-more-btn[aria-expanded='true'] {
+.edit-report-returned:hover {
   color: var(--text-main);
-  background: var(--option-hover, rgba(59, 130, 246, 0.1));
 }
-/* The shared menu opens to the left on vault cards; here it opens upward, right-aligned. */
-:root .my-report-more .belonging-menu {
-  top: auto;
-  right: 0;
-  bottom: calc(100% + 0.35rem);
-  min-width: 9.5rem;
+.edit-report-returned:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
 }
 .edit-report-ref {
   white-space: nowrap;

@@ -917,7 +917,7 @@ function renderItemsGrid(items) {
       const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
       const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) : flagBtnHtml;
       // Footer, the same order on every card: the shared status row, then a compact action
-      // bar at the very bottom. My Reports uses the owner bar (Mark returned / Edit / ⋯);
+      // bar at the very bottom. My Reports uses the owner bar (Edit or Reopen, Delete);
       // other views show it only when there is something to do (Potential Match on the
       // left, Remove pinned right on your own reports).
       const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
@@ -994,7 +994,7 @@ function isItemClaimed(item) {
 }
 
 // ── My Reports: owner panel on each of the student's own report cards ──────
-// Status, finder alerts, possible matches and Edit / Mark returned / Delete.
+// Status, finder alerts, possible matches and Edit (or Reopen) / Delete.
 // Everything resolves between students: no approval step.
 // ── Card status (shared by every lost/found card) ──────────────────────────
 // One slim "what's happening with it now" indicator. Hidden and Archived only ever
@@ -1060,30 +1060,22 @@ function myReportCountsHtml(item) {
   return `<span class="my-report-counts">${alertCount}${matchCount}</span>`;
 }
 
-// ── My Reports only: owner action bar (main action, Edit, "⋯" with Delete) ──
+// ── My Reports only: owner action bar, two slim buttons ──────────────────────
+// Returns are normally confirmed in the conversation, so the card has no "Mark returned"
+// button: Edit (or Reopen on a returned report) and Delete. Closing a report by hand,
+// for a return that happened outside the app, is at the bottom of the Edit dialog.
 function myReportActionsHtml(item) {
   const claimed = isItemClaimed(item);
   const archived = item.status === 'archived';
   const id = actionArgs(item.id);
-  const primary = archived
+  const main = archived
     ? ''
-    : `<button type="button" class="my-report-btn my-report-btn--primary" data-action="markReportReturned" data-args="${id}">${
-        claimed ? 'Reopen' : 'Mark returned'
-      }</button>`;
-  const edit =
-    claimed || archived
-      ? ''
-      : `<button type="button" class="my-report-btn" data-action="openEditReportModal" data-args="${id}">Edit</button>`;
-  // Delete is rare and destructive: it lives in the "⋯" menu (shared with the belongings
-  // vault cards, so outside-click / Escape closing already works) and still confirms.
-  const more = `
-      <div class="belonging-menu-wrap my-report-more">
-        <button type="button" class="my-report-more-btn" aria-label="More actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}">&#8943;</button>
-        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">
-          <button type="button" role="menuitem" class="danger" data-action="deleteItem" data-args="${id}"><svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg><span>Delete report</span></button>
-        </div>
-      </div>`;
-  return `<div class="my-report-actions">${primary}${edit}${more}</div>`;
+    : claimed
+      ? `<button type="button" class="my-report-btn" data-action="markReportReturned" data-args="${id}" aria-label="Reopen ${escapeHtml(item.title)}">Reopen</button>`
+      : `<button type="button" class="my-report-btn" data-action="openEditReportModal" data-args="${id}" aria-label="Edit ${escapeHtml(item.title)}">Edit</button>`;
+  // Delete still asks for confirmation (deleteItem opens the confirm dialog).
+  const del = `<button type="button" class="my-report-btn my-report-btn--danger" data-action="deleteItem" data-args="${id}" aria-label="Delete ${escapeHtml(item.title)}">Delete</button>`;
+  return `<div class="my-report-actions">${main}${del}</div>`;
 }
 
 const REPORT_CATEGORIES = [
@@ -1182,6 +1174,14 @@ function removeEditReportPhoto() {
   editReportRemovePhoto = true;
   document.getElementById('editReportPhotoHint').textContent = 'Photo will be removed when you save.';
   setEditReportPhotoPreview('');
+}
+
+// Fallback for a return that happened outside the app's conversation flow.
+function markEditingReportReturned() {
+  const id = editingReportId;
+  if (!id) return;
+  closeEditReportModal();
+  markReportReturned(id);
 }
 
 function closeEditReportModal() {
