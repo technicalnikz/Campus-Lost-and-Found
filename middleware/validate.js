@@ -157,6 +157,7 @@ function validateUserAuth(req, res, next) {
 }
 
 module.exports = {
+  ALLOWED_CATEGORIES,
   validateItemReport,
   validateUserAuth,
   sanitizeString,

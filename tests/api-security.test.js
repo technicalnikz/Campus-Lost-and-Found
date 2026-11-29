@@ -147,6 +147,7 @@ test.before(async () => {
     fixtureUser('admin-test', 'admin@cspc.edu.ph', adminPassword, 'admin'),
     fixtureUser('student-test', 'student@my.cspc.edu.ph', studentPassword, 'student'),
     fixtureUser('match-student-test', 'match.student@my.cspc.edu.ph', studentPassword, 'student'),
+    fixtureUser('flag-student-test', 'flag.student@my.cspc.edu.ph', studentPassword, 'student'),
   ];
   fs.writeFileSync(path.join(dataDir, 'users.json'), JSON.stringify(users));
   fs.writeFileSync(
@@ -2639,4 +2640,281 @@ test('verified administrators and students both sign in with the password alone'
   const studentBody = await student.json();
   assert.equal(studentBody.otpRequired, undefined, 'no code is asked of a verified student');
   assert.equal(studentBody.user.role, 'student');
+});
+
+test('My Reports lists only the signed-in student’s own lost and found reports, in every state', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const claimedOwn = items.find((entry) => entry.refCode === 'CSPC-LF-2026-018');
+  claimedOwn.claimed = true;
+  claimedOwn.status = 'claimed';
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const guest = await fetch(`${baseUrl}/api/items?type=mine`);
+  assert.equal(guest.status, 401);
+
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const response = await fetch(`${baseUrl}/api/items?type=mine`, { headers: { Cookie: studentCookie } });
+  assert.equal(response.status, 200);
+  const { items: mine } = await response.json();
+  assert.ok(mine.length > 0);
+  for (const item of mine) {
+    assert.ok(['lost', 'found'].includes(item.type), 'registered belongings stay in My Belongings');
+    assert.equal(String(item.reportedBy), 'student-test');
+    assert.equal(typeof item.ownerSummary.alertCount, 'number');
+    assert.equal(typeof item.ownerSummary.unreadAlertCount, 'number');
+    assert.equal(typeof item.ownerSummary.matchCount, 'number');
+  }
+  assert.ok(
+    mine.some((item) => item.refCode === 'CSPC-LF-2026-018'),
+    'claimed reports stay visible to their owner'
+  );
+
+  const otherCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const otherMine = await (await fetch(`${baseUrl}/api/items?type=mine`, { headers: { Cookie: otherCookie } })).json();
+  assert.equal(
+    otherMine.items.some((item) => String(item.reportedBy) === 'student-test'),
+    false,
+    'another student never sees someone else’s reports here'
+  );
+
+  const publicFeed = await (await fetch(`${baseUrl}/api/items`, { headers: { Cookie: otherCookie } })).json();
+  const someoneElses = publicFeed.items.find((item) => item.refCode === 'CSPC-LF-2026-017');
+  if (someoneElses) assert.equal(Object.hasOwn(someoneElses, 'ownerSummary'), false);
+});
+
+test('a student can edit their own open lost/found report, with the same limits as posting', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const otherCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const items = JSON.parse(originalItems);
+  const own = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  // Start from an open report whatever earlier tests left behind.
+  own.claimed = false;
+  own.status = 'active';
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+  const edit = {
+    title: 'Edited navy umbrella',
+    category: 'Others',
+    location: 'Library 2nd floor',
+    desc: 'Navy folding umbrella with a white strap.',
+    verification: 'Initials on the strap',
+  };
+  const send = (cookie, body, id = own.id) =>
+    fetch(`${baseUrl}/api/items/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify(body),
+    });
+
+  assert.equal((await send(otherCookie, edit)).status, 403, 'only the reporter can edit');
+  assert.equal((await send(ownerCookie, { ...edit, title: 'x' })).status, 400);
+  assert.equal((await send(ownerCookie, { ...edit, category: 'Spaceships' })).status, 400);
+
+  const saved = await send(ownerCookie, edit);
+  assert.equal(saved.status, 200);
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === own.id);
+  assert.equal(stored.title, edit.title);
+  assert.equal(stored.verification, edit.verification);
+  assert.equal(stored.type, own.type, 'the report type and reference code cannot change');
+  assert.equal(stored.refCode, own.refCode);
+
+  const registered = await send(ownerCookie, edit, 12);
+  assert.equal(registered.status, 404, 'registered belongings keep their own edit route');
+
+  const claimedItems = JSON.parse(fs.readFileSync(itemsPath, 'utf8'));
+  const claimed = claimedItems.find((entry) => entry.id === own.id);
+  claimed.claimed = true;
+  claimed.status = 'claimed';
+  fs.writeFileSync(itemsPath, JSON.stringify(claimedItems));
+  assert.equal((await send(ownerCookie, edit)).status, 409, 'a returned report is reopened before editing');
+});
+
+test('students flag a listing once each; it hides from every public view at the threshold of distinct accounts', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const target = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  Object.assign(target, { status: 'active', claimed: false, flags: [], hiddenByFlags: false });
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const flaggers = [
+    await login('match.student@my.cspc.edu.ph', studentPassword),
+    await login('flag.student@my.cspc.edu.ph', studentPassword),
+    await login('admin@cspc.edu.ph', adminPassword),
+  ];
+  const flag = (cookie, body = { reason: 'scam' }) =>
+    fetch(`${baseUrl}/api/items/${target.id}/flags`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...(cookie ? { Cookie: cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+  const feed = async (cookie, query = '') =>
+    (await (await fetch(`${baseUrl}/api/items${query}`, { headers: cookie ? { Cookie: cookie } : {} })).json()).items;
+  const feedHas = async (cookie, query) => (await feed(cookie, query)).some((item) => item.id === target.id);
+
+  assert.equal((await flag(null)).status, 401, 'guests cannot flag');
+  assert.equal((await flag(ownerCookie)).status, 403, 'nobody flags their own listing');
+  assert.equal((await flag(flaggers[0], { reason: 'not-a-reason' })).status, 400);
+  assert.equal((await flag(flaggers[0], { reason: 'spam', note: 'x'.repeat(301) })).status, 400);
+
+  assert.equal((await flag(flaggers[0])).status, 201);
+  const repeat = await flag(flaggers[0], { reason: 'duplicate' });
+  assert.equal(repeat.status, 200);
+  assert.equal((await repeat.json()).alreadyFlagged, true, 'a repeat flag from the same account is not counted');
+  assert.equal(await feedHas(flaggers[1]), true, 'one account cannot hide a listing');
+
+  const viewerItem = (await feed(flaggers[0])).find((item) => item.id === target.id);
+  assert.equal(viewerItem.viewerFlagged, true, 'the card can show "Reported" to the student who flagged it');
+  assert.equal(Object.hasOwn(viewerItem, 'flags'), false, 'flag records never reach other students');
+
+  assert.equal((await flag(flaggers[1], { reason: 'scam', note: 'Asked for GCash first' })).status, 201);
+  const third = await flag(flaggers[2], { reason: 'duplicate' });
+  assert.equal((await third.json()).hidden, true);
+
+  for (const query of ['', '?type=lost', '?status=active', `?search=${encodeURIComponent(target.title)}`]) {
+    assert.equal(await feedHas(null, query), false, `hidden from guests (${query || 'all'})`);
+    assert.equal(await feedHas(flaggers[1], query), false, `hidden from students (${query || 'all'})`);
+  }
+  assert.equal((await fetch(`${baseUrl}/api/items/${target.id}`)).status, 404);
+  assert.equal((await fetch(`${baseUrl}/api/items/qr-lookup/${target.refCode}`)).status, 404);
+  const alert = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refCode: target.refCode, message: 'Found it' }),
+  });
+  assert.equal(alert.status, 404, 'a hidden listing cannot be used to reach the poster');
+
+  const mine = (await feed(ownerCookie, '?type=mine')).find((item) => item.id === target.id);
+  assert.ok(mine, 'the poster still sees it in My Reports');
+  assert.equal(mine.ownerSummary.hidden, true);
+  assert.equal(mine.ownerSummary.flagCount, 3);
+  assert.equal(Object.hasOwn(mine, 'flags'), false, 'the poster never learns who flagged it');
+
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === target.id);
+  assert.equal(new Set(stored.flags.map((entry) => entry.userId)).size, 3, 'one stored flag per account');
+  const hideLog = stored.activityLog.find((entry) => entry.action === 'Hidden after community reports');
+  assert.equal(hideLog.actorId, 'community', 'the activity log does not name the last flagger');
+});
+
+test('editing a report keeps its identity, QR and alerts, swaps the photo, and re-checks matches on save', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const finderCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const png = (seed) =>
+    new Blob(
+      [
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+          'base64'
+        ),
+        Buffer.from(seed),
+      ],
+      { type: 'image/png' }
+    );
+
+  // A lost report (with a photo) that does not match anything yet.
+  const lostResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: ownerCookie },
+    body: reportFormData(png('first'), {
+      type: 'lost',
+      title: 'Grey pencil case',
+      category: 'School Supplies',
+      location: 'Gymnasium',
+      desc: 'Plain grey zip pencil case with two pens inside.',
+    }),
+  });
+  assert.equal(lostResponse.status, 201);
+  const lost = (await lostResponse.json()).item;
+  const firstPhoto = lost.photo;
+
+  // Someone else's found report that the edited version will match.
+  const found = (
+    await (
+      await fetch(`${baseUrl}/api/items`, {
+        method: 'POST',
+        headers: { Cookie: finderCookie },
+        body: reportFormData(null, {
+          type: 'found',
+          title: 'Rose gold wristwatch',
+          category: 'Jewelry',
+          location: 'Library',
+          desc: 'Rose gold wristwatch with a cracked face and a brown leather strap.',
+        }),
+      })
+    ).json()
+  ).item;
+
+  // A finder alert that must survive the edit.
+  const alert = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refCode: lost.refCode, message: 'Is this yours? It is at the gym office.' }),
+  });
+  assert.equal(alert.status, 200);
+
+  const edit = (fields, photo) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([key, value]) => form.set(key, value));
+    if (photo) form.set('photo', photo, 'replacement.png');
+    return fetch(`${baseUrl}/api/items/${lost.id}`, { method: 'PATCH', headers: { Cookie: ownerCookie }, body: form });
+  };
+  const matching = {
+    title: 'Rose gold wristwatch',
+    category: 'Jewelry',
+    location: 'Library',
+    locationDetails: 'Reading area, 2nd floor',
+    desc: 'Rose gold wristwatch with a cracked face and a brown leather strap.',
+    verification: 'Engraved initials on the back',
+  };
+
+  const saved = await edit(matching, png('second'));
+  assert.equal(saved.status, 200);
+  const result = await saved.json();
+  assert.ok(result.matchCount >= 1, 'the edited details are matched on save');
+  assert.equal(result.newMatchCount, 1, 'the owner gets one new possible-match alert');
+  assert.equal(result.potentialMatch.id, found.id);
+
+  const stored = () => JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === lost.id);
+  const afterEdit = stored();
+  assert.equal(afterEdit.id, lost.id);
+  assert.equal(afterEdit.refCode, lost.refCode, 'the reference code (and so the QR sticker) is unchanged');
+  assert.equal(afterEdit.createdAt, lost.createdAt);
+  assert.equal(afterEdit.locationDetails, matching.locationDetails);
+  assert.ok(
+    afterEdit.notifications.some((entry) => /gym office/.test(entry.message)),
+    'finder alerts received before the edit are kept'
+  );
+  assert.equal(
+    afterEdit.notifications.filter((entry) => entry.notificationType === 'match' && entry.matchItemId === found.id).length,
+    1
+  );
+  assert.ok(afterEdit.matches.some((match) => match.itemId === found.id), 'the match is linked on the report');
+  assert.notEqual(afterEdit.photo, firstPhoto, 'the photo was replaced');
+  assert.equal(fs.existsSync(path.join(dataDir, 'uploads', path.basename(firstPhoto))), false, 'the old photo file is removed');
+
+  const qr = await fetch(`${baseUrl}/api/items/qr-lookup/${lost.refCode}`);
+  assert.equal((await qr.json()).item.title, matching.title, 'the old QR code shows the updated report');
+
+  // Saving again (photo removed) does not alert the same match twice.
+  const again = await edit({ ...matching, desc: `${matching.desc} Last seen at noon.`, removePhoto: 'true' });
+  const againResult = await again.json();
+  assert.equal(againResult.newMatchCount, 0, 'an already-alerted match is not alerted again');
+  assert.equal(stored().photo, '', 'the photo can be removed');
+
+  const other = await fetch(`${baseUrl}/api/items/${lost.id}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', Cookie: finderCookie },
+    body: JSON.stringify(matching),
+  });
+  assert.equal(other.status, 403, 'only the poster can edit');
 });
