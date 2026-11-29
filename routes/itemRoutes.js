@@ -1333,6 +1333,9 @@ function claimThreadView(claim, item, me, other) {
     messages: claim.messages.map((entry) => ({
       id: entry.id,
       text: entry.text,
+      photo: entry.photo
+        ? `/api/items/claims/${encodeURIComponent(claim.id)}/thread/messages/${encodeURIComponent(entry.id)}/photo`
+        : '',
       mine: String(entry.senderId) === String(me.id),
       createdAt: entry.createdAt,
     })),
@@ -1364,6 +1367,95 @@ router.post('/claims/:claimId/thread/messages', requireAuth, (req, res) => {
   claim.messages.push({ id: `msg-${crypto.randomUUID()}`, senderId: me.id, text, createdAt: new Date().toISOString() });
   saveClaims(claims);
   res.status(201).json(claimThreadView(claim, item, me, other));
+});
+
+// POST /api/items/claims/:claimId/thread/messages/photo - Send a photo message in the conversation.
+router.post('/claims/:claimId/thread/messages/photo', requireAuth, upload.single('photo'), async (req, res) => {
+  const context = loadClaimThread(req, res);
+  if (!context) return;
+  const { claims, claim, item, me, other } = context;
+  if (claim.status === 'approved' || claim.status === 'returned') {
+    return res.status(409).json({ success: false, message: 'This claim is complete. The conversation is read-only.' });
+  }
+  if (!req.file) {
+    return res.status(400).json({ success: false, message: 'Choose a photo to send.' });
+  }
+  if (!isValidImage(req.file)) {
+    return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
+  }
+  const moderation = await imageModeration.moderateImage(req.file);
+  if (!moderation.allowed) {
+    return res.status(422).json({
+      success: false,
+      message: `This photo could not be sent${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
+    });
+  }
+  const text = sanitizeString(req.body.text || '').slice(0, 500);
+  const photo = await saveUploadedImage(req.file);
+  claim.messages.push({
+    id: `msg-${crypto.randomUUID()}`,
+    senderId: me.id,
+    text,
+    photo,
+    createdAt: new Date().toISOString(),
+  });
+  saveClaims(claims);
+  res.status(201).json(claimThreadView(claim, item, me, other));
+});
+
+// GET /api/items/claims/:claimId/thread/messages/:messageId/photo - Serve a photo sent in the conversation.
+// Unlike item photos, this is never public - only the claimant and finder on this claim may view it.
+router.get('/claims/:claimId/thread/messages/:messageId/photo', requireAuth, async (req, res) => {
+  const claims = getClaims();
+  const claim = claims.find((entry) => entry.id === req.params.claimId);
+  const items = getItems();
+  const item = claim && items.find((entry) => String(entry.id) === String(claim.itemId));
+  const users = item && readJsonArray(USERS_FILE);
+  const claimant = users && users.find((user) => String(user.id) === String(claim.claimantId));
+  const finder = users && users.find((user) => String(user.id) === String(item.reportedBy));
+  const userId = String(req.session.user.id);
+  if (
+    !claim ||
+    claim.status === 'rejected' ||
+    !claimant ||
+    !finder ||
+    ![String(claimant.id), String(finder.id)].includes(userId)
+  ) {
+    return res.sendStatus(404);
+  }
+
+  const message = Array.isArray(claim.messages) && claim.messages.find((entry) => entry.id === req.params.messageId);
+  if (!message || typeof message.photo !== 'string' || !message.photo) return res.sendStatus(404);
+
+  const filename = path.basename(message.photo);
+  if (!filename || filename === '.' || filename === '..') return res.sendStatus(404);
+
+  try {
+    await postgresStore.commitRequest();
+  } catch (error) {
+    return res.sendStatus(500);
+  }
+
+  if (supabaseStorage.objectKey(message.photo)) {
+    try {
+      const image = await supabaseStorage.downloadImage(message.photo);
+      if (!image) return res.sendStatus(404);
+      res.set('Content-Type', image.headers.get('content-type') || 'application/octet-stream');
+      res.set('Cache-Control', 'private, max-age=86400');
+      return res.send(Buffer.from(await image.arrayBuffer()));
+    } catch (error) {
+      console.error('Could not read claim message photo from Supabase Storage:', error.message);
+      return res.sendStatus(502);
+    }
+  }
+
+  res.sendFile(
+    path.join(UPLOADS_DIR, filename),
+    { headers: { 'Cache-Control': 'private, max-age=86400' } },
+    (error) => {
+      if (error && !res.headersSent) res.sendStatus(error.code === 'ENOENT' ? 404 : 500);
+    }
+  );
 });
 
 // POST /api/items/claims/:claimId/thread/confirm - Confirm the item has been handed over.

@@ -2676,8 +2676,61 @@ function stopClaimThreadPolling() {
 }
 
 function resetClaimThreadComposer() {
-  document.querySelector('#claimThreadModal .thread-compose').hidden = false;
+  document.getElementById('claimThreadComposeWrap').hidden = false;
+  clearClaimThreadPhoto();
   resetClaimThreadHandover();
+}
+
+// Sending a photo needs an existing claim id (the thread/messages/photo endpoint), so the
+// button stays hidden while starting a brand-new claim (pendingClaimStart) or inside a QR
+// finder conversation, which has its own, separate messaging endpoint.
+function updateClaimThreadPhotoAvailability() {
+  const button = document.getElementById('claimThreadPhotoBtn');
+  if (button) button.hidden = !activeClaimThreadId;
+}
+
+let selectedClaimThreadPhotoFile = null;
+let claimThreadPhotoPreviewUrl = '';
+
+function openClaimThreadPhotoPicker() {
+  document.getElementById('claimThreadPhotoInput').click();
+}
+
+function handleClaimThreadPhotoSelect(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    showToast('Choose an image file.', true);
+    return;
+  }
+  if (file.size > 5 * 1024 * 1024) {
+    showToast('Photo must be 5MB or smaller.', true);
+    return;
+  }
+  selectedClaimThreadPhotoFile = file;
+  if (claimThreadPhotoPreviewUrl) URL.revokeObjectURL(claimThreadPhotoPreviewUrl);
+  claimThreadPhotoPreviewUrl = URL.createObjectURL(file);
+  document.getElementById('claimThreadPhotoPreviewImg').src = claimThreadPhotoPreviewUrl;
+  document.getElementById('claimThreadPhotoPreview').hidden = false;
+  const input = document.getElementById('claimThreadInput');
+  input.required = false;
+  input.placeholder = 'Add a caption… (optional)';
+}
+
+function clearClaimThreadPhoto() {
+  selectedClaimThreadPhotoFile = null;
+  if (claimThreadPhotoPreviewUrl) URL.revokeObjectURL(claimThreadPhotoPreviewUrl);
+  claimThreadPhotoPreviewUrl = '';
+  const preview = document.getElementById('claimThreadPhotoPreview');
+  if (preview) preview.hidden = true;
+  const previewImg = document.getElementById('claimThreadPhotoPreviewImg');
+  if (previewImg) previewImg.src = '';
+  const input = document.getElementById('claimThreadInput');
+  if (input) {
+    input.required = true;
+    input.placeholder = 'Type a message…';
+  }
 }
 
 // ── Handover region (item, confirmation progress, location sharing) ─────────
@@ -2792,6 +2845,7 @@ async function openClaimThreadModal(claimId) {
   activeRegisteredFinderConversation = null;
   activeClaimThreadId = claimId;
   pendingClaimStart = null;
+  updateClaimThreadPhotoAvailability();
   lastKnownThreadMessageCount = 0;
   document.getElementById('claimThreadInput').placeholder = 'Type a message…';
   document.getElementById('claimThreadBody').innerHTML = '<p class="thread-empty">Loading…</p>';
@@ -2824,6 +2878,7 @@ async function openRegisteredFinderConversation(conversationId, token) {
   activeClaimThreadId = null;
   pendingClaimStart = null;
   activeRegisteredFinderConversation = { id: conversationId, token, role: 'finder' };
+  updateClaimThreadPhotoAvailability();
   lastKnownThreadMessageCount = 0;
   document.getElementById('claimThreadInput').placeholder = 'Type a message…';
   document.getElementById('claimThreadBody').innerHTML = '<p class="thread-empty">Loading conversation…</p>';
@@ -2852,6 +2907,7 @@ async function openRegisteredOwnerConversation(conversationId) {
   activeClaimThreadId = null;
   pendingClaimStart = null;
   activeRegisteredFinderConversation = { id: conversationId, role: 'owner' };
+  updateClaimThreadPhotoAvailability();
   lastKnownThreadMessageCount = 0;
   document.getElementById('claimThreadInput').placeholder = 'Type a message…';
   document.getElementById('claimThreadBody').innerHTML = '<p class="thread-empty">Loading conversation…</p>';
@@ -2872,6 +2928,7 @@ function openClaimThreadStarter(lostId, foundId, foundTitle, requesterRole) {
   activeRegisteredFinderConversation = null;
   activeClaimThreadId = null;
   pendingClaimStart = { lostId, foundId };
+  updateClaimThreadPhotoAvailability();
   lastKnownThreadMessageCount = 0;
   document.getElementById('claimThreadTitle').textContent = `Claim conversation · ${foundTitle || 'Item'}`;
   document.getElementById('claimThreadSubtitle').textContent = 'Starts once you send your first message';
@@ -2895,6 +2952,7 @@ function closeClaimThreadModal() {
   activeClaimThreadId = null;
   activeRegisteredFinderConversation = null;
   pendingClaimStart = null;
+  clearClaimThreadPhoto();
   stopClaimThreadPolling();
   document.getElementById('claimThreadModal').classList.remove('open');
 }
@@ -2928,14 +2986,22 @@ function claimThreadMessagesHtml(messages) {
       const classes = [
         'thread-msg',
         message.mine ? 'thread-msg--mine' : 'thread-msg--theirs',
+        message.photo ? 'thread-msg--photo' : '',
         grouped ? 'thread-msg--grouped' : '',
         continued ? 'thread-msg--continued' : '',
       ]
         .filter(Boolean)
         .join(' ');
+      const photoHtml = message.photo
+        ? `<button type="button" class="thread-msg-photo-btn" data-action="openImageModal" data-args="${actionArgs(message.photo, message.text || 'Shared photo')}">
+        <img class="thread-msg-photo" src="${escapeHtml(message.photo)}" alt="${escapeHtml(message.text ? `Photo: ${message.text}` : 'Shared photo')}" loading="lazy" />
+      </button>`
+        : '';
+      const textHtml = message.text ? `<p class="thread-msg-text">${escapeHtml(message.text)}</p>` : '';
       return `
     <div class="${classes}">
-      <p class="thread-msg-text">${escapeHtml(message.text)}</p>
+      ${photoHtml}
+      ${textHtml}
       ${showTime ? `<span class="thread-msg-time">${time}</span>` : ''}
     </div>`;
     })
@@ -2997,7 +3063,7 @@ function renderClaimThread(thread) {
     else body.scrollTop = previousScrollTop;
   }
 
-  document.querySelector('#claimThreadModal .thread-compose').hidden = isCompleted;
+  document.getElementById('claimThreadComposeWrap').hidden = isCompleted;
   const confirmBox = document.getElementById('claimThreadConfirm');
   if (isCompleted) {
     confirmBox.innerHTML = `
@@ -3168,6 +3234,36 @@ async function sendClaimThreadMessage(event) {
   if (button.disabled) return;
   const input = document.getElementById('claimThreadInput');
   const text = input.value.trim();
+  const photoFile = selectedClaimThreadPhotoFile;
+
+  if (photoFile) {
+    if (!activeClaimThreadId) return;
+    button.disabled = true;
+    const originalPhotoLabel = button.textContent;
+    button.textContent = 'Sending…';
+    try {
+      const formData = new FormData();
+      formData.append('photo', photoFile);
+      if (text) formData.append('text', text);
+      const res = await fetch(`/api/items/claims/${encodeURIComponent(activeClaimThreadId)}/thread/messages/photo`, {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw new Error(data.message || 'Could not send that photo.');
+      input.value = '';
+      clearClaimThreadPhoto();
+      applyClaimThreadUpdate(data);
+    } catch (error) {
+      showToast(error.message || 'Network error. Please try again.', true);
+    } finally {
+      button.disabled = false;
+      button.textContent = originalPhotoLabel;
+      input.focus();
+    }
+    return;
+  }
+
   if (!text || (!activeClaimThreadId && !activeRegisteredFinderConversation && !pendingClaimStart)) return;
   button.disabled = true;
   const originalLabel = button.textContent;
@@ -3183,6 +3279,7 @@ async function sendClaimThreadMessage(event) {
       if (!res.ok || !data.success) throw new Error(data.message || 'Could not start the conversation.');
       pendingClaimStart = null;
       activeClaimThreadId = data.claim.id;
+      updateClaimThreadPhotoAvailability();
       input.value = '';
       input.placeholder = 'Type a message…';
       await refreshClaimThread();
