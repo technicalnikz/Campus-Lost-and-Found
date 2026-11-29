@@ -18,7 +18,6 @@ const { sendVerificationCodeEmail, sendSignInNotificationEmail, sendPasswordRese
 const { readJsonArray, writeJsonArray } = require('../services/jsonStore');
 const postgresStore = require('../services/postgresStore');
 const supabaseStorage = require('../services/supabaseStorage');
-const conversationPhotoStorage = require('../services/conversationPhotoStorage');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { isRateLimited, recordAttempt } = require('../middleware/rateLimit');
 
@@ -873,12 +872,9 @@ function isAccountRemoved(userId) {
 //   Anonymised: found reports they posted (the owner must still be able to claim the
 //               item) and claims that were already decided (the school's record).
 // Returns the photos to remove from storage.
-async function eraseStudentData(user) {
+function eraseStudentData(user) {
   const userId = String(user.id);
   const items = readJsonArray(ITEMS_FILE);
-  for (const item of items) {
-    if (String(item.reportedBy) === userId) await conversationPhotoStorage.removeFromItem(item);
-  }
   const removedItemIds = new Set();
   const photos = [];
   const keptItems = items.filter((item) => {
@@ -905,16 +901,13 @@ async function eraseStudentData(user) {
   const anonymisedItemIds = new Set(
     keptItems.filter((item) => item.reportedBy === 'guest').map((item) => String(item.id))
   );
-  const allClaims = readJsonArray(CLAIMS_FILE);
-  const claimsToRemove = allClaims.filter((claim) => {
+  const claims = readJsonArray(CLAIMS_FILE).filter((claim) => {
     const isClaimant = String(claim.claimantId) === userId;
     // Undecided claims by them, and claims tied to a lost report that no longer exists.
-    if (isClaimant && claim.status === 'pending') return true;
-    if (claim.status === 'pending' && removedItemIds.has(String(claim.lostItemId))) return true;
-    return false;
+    if (isClaimant && claim.status === 'pending') return false;
+    if (claim.status === 'pending' && removedItemIds.has(String(claim.lostItemId))) return false;
+    return true;
   });
-  const claims = allClaims.filter((claim) => !claimsToRemove.includes(claim));
-  for (const claim of claimsToRemove) await conversationPhotoStorage.removeFromMessages(claim.messages);
   claims.forEach((claim) => {
     const isClaimant = String(claim.claimantId) === userId;
     if (isClaimant) {
@@ -980,7 +973,7 @@ router.post('/delete-account', requireAuth, async (req, res) => {
       return res.status(400).json({ success: false, message: 'Your password is incorrect.' });
     }
 
-    const photos = await eraseStudentData(user);
+    const photos = eraseStudentData(user);
     users.splice(index, 1);
     saveUsers(users);
     removedAccountIds.add(String(user.id));
@@ -993,7 +986,6 @@ router.post('/delete-account', requireAuth, async (req, res) => {
       res.json({ success: true, message: 'Your account and personal data have been deleted.' });
     });
   } catch (error) {
-    console.error('Could not delete the account and its conversation photos:', error);
     res.status(500).json({ success: false, message: 'Could not delete the account. Please try again.' });
   }
 });
