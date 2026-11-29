@@ -953,11 +953,17 @@ function renderItemsGrid(items) {
         : '';
       // The muted "Report" link sits at the end of the status row (the same slot the owner
       // counters use in My Reports), so it never needs a row of its own.
-      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
-      const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) + myReportMenuHtml(item) : flagBtnHtml;
+      // Your own reports (and every card, for admins) put Remove in that same slot, so the
+      // status and the action share one bottom row. Only a bottom-placed Potential Match
+      // (MATCH_PLACEMENT = 'footer') still gets a bar of its own, with Remove beside it.
+      const removeInStatusRow = Boolean(delBtnHtml) && !matchBadgeHtml;
+      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + (removeInStatusRow ? '' : delBtnHtml);
+      const statusTrailingHtml = isMyReportsView
+        ? myReportCountsHtml(item) + myReportMenuHtml(item)
+        : flagBtnHtml || (removeInStatusRow ? delBtnHtml : '');
       // Footer: the shared status row on every card. In My Reports it is the only line
       // (counters and the "⋮" menu at its end). Elsewhere a compact action bar follows when
-      // there is something to do (Potential Match left, Remove pinned right on your reports).
+      // there is something to do: only a bottom-placed Potential Match, with Remove beside it.
       const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
       const actionBarHtml = isMyReportsView
         ? ''

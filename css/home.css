@@ -1729,14 +1729,15 @@ label {
   color: var(--badge-claimed-fg, #3b82f6);
 }
 
-/* ── My Reports only ── */
-/* Long details never stretch a card: location on one line (full text on hover), the
-   description keeps its 2-line clamp, and the full text is in the Edit dialog. */
-:root #items .my-reports-grid .listing-facts li:first-child > span:last-child {
+/* Location on one line on every card (full text on hover, from the item's title attribute),
+   so a long location never makes one card's facts taller than its neighbours'. */
+:root #items .listing-card .listing-facts li:first-child > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── My Reports only ── */
 :root #items .my-reports-grid .listing-more {
   display: none !important;
 }
@@ -1906,6 +1907,29 @@ button.my-report-count:focus-visible {
   opacity: 0.75;
 }
 
+/* Remove on your own reports: same slot, size and outline as "Report", in red, so every
+   status row is the same height and the rows line up across cards. */
+:root .listing-card .listing-status-row .btn-del {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  min-height: 1.5rem;
+  margin-left: auto;
+  padding: 0.1rem 0.55rem;
+  border-width: 1px;
+  border-style: solid;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+:root .listing-card .listing-status-row .btn-del:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+
 /* ── Bottom action bar on public cards (Potential Match, Remove on your own reports) ──
    Same height and type as the My Reports owner bar, always the card's last line. */
 :root .listing-card .listing-footer .listing-action-bar {
@@ -2030,7 +2054,8 @@ button.my-report-count:focus-visible {
     min-height: 2.25rem;
   }
   /* Still thumb-sized in the slim status row, and every status row is the same height. */
-  :root .listing-card .listing-status-row .listing-flag-btn {
+  :root .listing-card .listing-status-row .listing-flag-btn,
+  :root .listing-card .listing-status-row .btn-del {
     min-height: 2rem;
   }
   .listing-status-row {
