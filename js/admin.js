@@ -600,11 +600,15 @@ const REVIEW_TAG_LABELS = {
 function renderAppReviews() {
   const ratingBox = document.getElementById('reviewsRatingBox');
   const recentList = document.getElementById('reviewsRecentList');
+  const ratingBreakdown = document.getElementById('reviewsRatingBreakdown');
+  const tagBreakdown = document.getElementById('reviewsTagBreakdown');
   if (!ratingBox || !recentList) return;
 
   if (!appReviews.length) {
     ratingBox.innerHTML = '<p class="viz-empty">No reviews submitted yet.</p>';
     recentList.innerHTML = '<p class="viz-empty">No reviews submitted yet.</p>';
+    if (ratingBreakdown) ratingBreakdown.innerHTML = '<p class="viz-empty">No reviews submitted yet.</p>';
+    if (tagBreakdown) tagBreakdown.innerHTML = '<p class="viz-empty">No reviews submitted yet.</p>';
     return;
   }
 
@@ -631,6 +635,40 @@ function renderAppReviews() {
           ${tagLabels.length ? `<p class="reviews-row-tags">${tagLabels.map(escHtml).join(' · ')}</p>` : ''}
         </div>`;
     })
+    .join('');
+
+  if (ratingBreakdown) {
+    const ratingEntries = [5, 4, 3, 2, 1].map((stars) => [
+      '★'.repeat(stars) + '☆'.repeat(5 - stars),
+      appReviews.filter((review) => review.rating === stars).length,
+    ]);
+    renderBreakdownBars(ratingBreakdown, ratingEntries);
+  }
+
+  if (tagBreakdown) {
+    const tagCounts = new Map();
+    appReviews.forEach((review) => (review.tags || []).forEach((tag) => tagCounts.set(tag, (tagCounts.get(tag) || 0) + 1)));
+    const tagEntries = Object.keys(REVIEW_TAG_LABELS).map((tag) => [REVIEW_TAG_LABELS[tag], tagCounts.get(tag) || 0]);
+    renderBreakdownBars(tagBreakdown, tagEntries);
+  }
+}
+
+// Like renderRankList, but keeps every entry in its given (fixed) order instead of
+// sorting by count - needed here since the star levels and tag names are always shown,
+// even at zero, so the breakdown reads the same way every time. Uses its own markup
+// (not .rank-row) so the label/rail/count columns stay aligned into a grid instead of
+// the count trailing right after each bar at whatever length it happens to be.
+function renderBreakdownBars(container, entries) {
+  const peak = Math.max(1, ...entries.map(([, count]) => count));
+  container.innerHTML = entries
+    .map(
+      ([label, count]) => `
+        <div class="breakdown-row">
+          <span class="breakdown-label" title="${escHtml(label)}">${escHtml(label)}</span>
+          <span class="breakdown-rail"><span class="breakdown-fill" style="--w:${(count / peak).toFixed(3)}"></span></span>
+          <span class="breakdown-count">${count}</span>
+        </div>`
+    )
     .join('');
 }
 

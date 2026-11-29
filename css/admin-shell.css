@@ -1077,6 +1077,45 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* ── Breakdown bars (rating/tag summaries): fixed-width label and count
+   columns so rows line up into a straight grid regardless of bar length,
+   and an always-visible rail so a zero count reads as empty, not missing. ── */
+.breakdown-row {
+  display: grid;
+  grid-template-columns: minmax(6rem, 36%) minmax(0, 1fr) 1.75rem;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.4rem 0;
+}
+.breakdown-label {
+  overflow: hidden;
+  color: var(--viz-ink-2);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.breakdown-rail {
+  position: relative;
+  height: 0.5rem;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--viz-accent-track);
+}
+.breakdown-fill {
+  position: absolute;
+  inset: 0;
+  width: calc(100% * var(--w));
+  border-radius: 999px;
+  background: var(--viz-accent);
+}
+.breakdown-count {
+  color: var(--text-main);
+  font-size: 0.875rem;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ── App-experience reviews ──────────────────────────────────────────────── */
 .reviews-average {
   display: flex;
