@@ -1737,6 +1737,27 @@ label {
   white-space: nowrap;
 }
 
+/* ── Less pill clutter in the header ──
+   The reference code + QR moved from the header into the facts list (its own line, after
+   the time), so the header is one row: the type badge, plus Potential Match when there is
+   one. That row has the same height on every card (Potential Match is a little taller
+   than LOST/FOUND), so titles line up across a row whether or not a card has a match. */
+:root #items .listing-card .listing-topline {
+  justify-content: flex-start;
+  min-height: 1.6875rem;
+}
+:root #items .listing-card .listing-facts li.listing-fact-ref {
+  align-items: center;
+}
+/* A touch slimmer than in the header, so the line keeps the facts list's rhythm. */
+:root #items .listing-card .listing-facts .listing-ref-button {
+  padding: 0.1rem 0.4rem;
+  font-size: 0.8125rem;
+}
+:root #items .listing-card .listing-facts .listing-ref-code {
+  font-size: 0.8125rem;
+}
+
 /* ── My Reports only ── */
 :root #items .my-reports-grid .listing-more {
   display: none !important;

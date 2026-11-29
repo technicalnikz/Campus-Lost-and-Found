@@ -972,6 +972,17 @@ function renderItemsGrid(items) {
           : '';
       const footerHtml = `<div class="listing-footer">${statusRowHtml}${actionBarHtml}</div>`;
 
+      // Reference code + QR: a line of the facts list (it is metadata, like location and
+      // time), so the header only holds the type badge and Potential Match.
+      const refHtml = !item.refCode
+        ? ''
+        : !canShowItemQr(item)
+          ? `<span class="ref-code listing-ref listing-ref-code" title="Reference code">${escapeHtml(item.refCode)}</span>`
+          : `<button type="button" class="ref-code listing-ref listing-ref-button" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}"><span class="listing-ref-code">${escapeHtml(item.refCode)}</span><span class="listing-ref-action" aria-hidden="true">QR</span></button>`;
+      const refFactHtml = refHtml
+        ? `<li class="listing-fact-ref"><span class="listing-fact-icon" aria-hidden="true">🏷️</span><span><span class="visually-hidden">Reference code: </span>${refHtml}</span></li>`
+        : '';
+
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl
         ? `role="button" tabindex="0" aria-label="View photo of ${escapeHtml(item.title)}" data-activate data-action="openImageModal" data-args="${actionArgs(photoUrl, item.title)}"`
@@ -996,13 +1007,6 @@ function renderItemsGrid(items) {
         <div class="listing-body">
           <div class="listing-topline">
             ${matchPillHtml ? `<span class="listing-topline-tags">${badgeHtml}${matchPillHtml}</span>` : badgeHtml}
-            ${
-              item.refCode
-                ? !canShowItemQr(item)
-                  ? `<span class="ref-code listing-ref listing-ref-code" title="Reference code">${escapeHtml(item.refCode)}</span>`
-                  : `<button type="button" class="ref-code listing-ref listing-ref-button" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}"><span class="listing-ref-code">${escapeHtml(item.refCode)}</span><span class="listing-ref-action" aria-hidden="true">QR</span></button>`
-                : ''
-            }
           </div>
           <h3 class="listing-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
           <p class="listing-category">${escapeHtml(item.category || 'Uncategorized')}</p>
@@ -1016,6 +1020,7 @@ function renderItemsGrid(items) {
           <ul class="listing-facts">
             <li title="${escapeHtml(item.location || '')}"><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
             <li><span class="listing-fact-icon" aria-hidden="true">🕐</span><span>${cardTimeHtml(item.createdAt || item.date, 'Reported')}</span></li>
+            ${refFactHtml}
             ${item.claimedAt ? `<li><span class="listing-fact-icon" aria-hidden="true">✅</span><span>${cardTimeHtml(item.claimedAt, 'Claimed')}</span></li>` : ''}
           </ul>
           ${footerHtml}
