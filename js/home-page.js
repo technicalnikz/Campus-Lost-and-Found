@@ -3656,6 +3656,7 @@ async function confirmClaimThread() {
     if (data.claim.status === 'approved' || data.claim.status === 'returned') {
       showToast(isRegisteredConversation ? 'The return is confirmed by both people.' : 'Item marked as claimed.');
       if (!isRegisteredConversation) fetchAndRenderItems();
+      checkPendingReview({ force: true });
     }
   } catch (error) {
     showToast(error.message || 'Network error. Please try again.', true);
@@ -5072,21 +5073,29 @@ function confirmItemReturned() {
 }
 
 // ── App-experience review: a one-time prompt once a resolved item surfaces a pending
-// review for this user (see GET /api/items/reviews/pending). Skippable; re-checked on
-// the next page load since nothing forces it. ──
+// review for this user (see GET /api/items/reviews/pending). It's pushed right after
+// this user confirms "item received/returned" (see confirmClaimThread), since that's
+// the moment it's actually relevant. The auth-check call on page load is just a
+// fallback for the OTHER party, who confirmed earlier and never got that push - it's
+// capped to once per browser session (sessionStorage) so it doesn't re-ask on every
+// page navigation once it's been skipped. ──
 let appReviewPending = null;
 let appReviewRating = 0;
 let appReviewTags = new Set();
 
-async function checkPendingReview() {
+async function checkPendingReview({ force = false } = {}) {
   if (!currentUser || currentUser.role === 'admin') return;
+  if (!force) {
+    if (sessionStorage.getItem('appReviewChecked') === '1') return;
+    sessionStorage.setItem('appReviewChecked', '1');
+  }
   try {
     const res = await fetch('/api/items/reviews/pending');
     if (!res.ok) return;
     const data = await res.json();
     if (data.success && data.pending?.length) openAppReviewModal(data.pending[0]);
   } catch (error) {
-    // Non-critical: skip silently and try again on the next page load.
+    // Non-critical: skip silently and try again on the next check.
   }
 }
 
