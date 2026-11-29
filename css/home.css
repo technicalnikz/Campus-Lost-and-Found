@@ -1960,6 +1960,17 @@ button.my-report-count:focus-visible {
   --match-pill-border: rgba(217, 119, 6, 0.45);
   --match-pill-fg: #92400e;
 }
+/* The sparkle from the original Potential Match badge: an SVG, so it looks the same on
+   every device (the ✨ emoji differs between Windows, Android and iOS). Gold in both themes. */
+.listing-match-pill-icon {
+  flex: none;
+  width: 0.8125rem;
+  height: 0.8125rem;
+  fill: var(--match-pill-icon, #fbbf24);
+}
+[data-theme='light'] .listing-match-pill-icon {
+  --match-pill-icon: #d97706;
+}
 .listing-match-pill:hover {
   border-color: currentColor;
   background: var(--match-pill-hover, rgba(245, 158, 11, 0.24));
