@@ -15,6 +15,12 @@ const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered', 'mine'];
 const PRIVATE_FEED_FILTERS = ['registered', 'mine'];
 const isPrivateFeedFilter = (filter = currentFilter) => PRIVATE_FEED_FILTERS.includes(filter);
 const FEED_SORTS = ['newest', 'oldest', 'title'];
+// Where cards show "Potential match": 'header' (slim pill beside the type badge) or
+// 'footer' (the original button in the bottom bar). Add ?matchChip=footer or
+// ?matchChip=header to the URL to compare both without changing this default.
+const MATCH_PLACEMENT = ['header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
+  ? new URLSearchParams(location.search).get('matchChip')
+  : 'header';
 const FINDER_CONVERSATIONS_STORAGE_KEY = 'back2youFinderConversations';
 let accountUnreadNotificationCount = 0;
 let lastDisplayedUnreadNotificationCount = null;
@@ -916,8 +922,14 @@ function renderItemsGrid(items) {
         badgeHtml = '<span class="item-badge badge-found">Found</span>';
       }
 
+      // Potential Match: a slim pill in the card header (default), or the original button in
+      // the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
-      if (item.potentialMatch && currentUser) {
+      let matchPillHtml = '';
+      const showMatch = item.potentialMatch && currentUser && !(currentFilter === 'mine' && item.ownerSummary);
+      if (showMatch && MATCH_PLACEMENT === 'header') {
+        matchPillHtml = `<button type="button" class="listing-match-pill" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" title="View the potential match" aria-label="View potential match for ${escapeHtml(item.title)}"><span aria-hidden="true">✨</span>Potential match</button>`;
+      } else if (showMatch) {
         matchBadgeHtml = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
       }
 
@@ -976,7 +988,7 @@ function renderItemsGrid(items) {
         ${photoHtml}
         <div class="listing-body">
           <div class="listing-topline">
-            ${badgeHtml}
+            ${matchPillHtml ? `<span class="listing-topline-tags">${badgeHtml}${matchPillHtml}</span>` : badgeHtml}
             ${
               item.refCode
                 ? !canShowItemQr(item)

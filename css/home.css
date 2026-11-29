@@ -1929,6 +1929,54 @@ button.my-report-count:focus-visible {
   padding: 0 0.85rem !important;
   border-radius: 8px;
 }
+/* ── Potential match in the card header (MATCH_PLACEMENT = 'header') ──
+   The type badge and the pill stay together as one group, so the reference code keeps
+   its usual spot (right of them, or on the next line when the card is narrow). */
+.listing-topline-tags {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 0.375rem;
+}
+.listing-match-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.375rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--match-pill-border, rgba(245, 158, 11, 0.45));
+  border-radius: 999px;
+  background: var(--match-pill-bg, rgba(245, 158, 11, 0.12));
+  color: var(--match-pill-fg, #fcd34d);
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+[data-theme='light'] .listing-match-pill {
+  --match-pill-border: rgba(217, 119, 6, 0.45);
+  --match-pill-fg: #92400e;
+}
+.listing-match-pill:hover {
+  border-color: currentColor;
+  background: var(--match-pill-hover, rgba(245, 158, 11, 0.24));
+}
+.listing-match-pill:active {
+  transform: scale(0.97);
+}
+.listing-match-pill:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .listing-match-pill:active {
+    transform: none;
+  }
+}
+
 .flag-reasons {
   display: grid;
   gap: 0.4rem;
