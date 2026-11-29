@@ -1654,8 +1654,9 @@ label {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-/* ── My Reports: owner panel on the student's own report cards ──────────────
-   Built from theme tokens only, so light and dark need no separate rules. */
+/* ── My Reports: compact owner footer on the student's own report cards ──────
+   One status + counters row (same height on every card) and one action row.
+   Theme tokens only, so light and dark need no separate rules. */
 :root {
   --my-report-match-bg: rgba(245, 158, 11, 0.14);
   --my-report-match-border: rgba(245, 158, 11, 0.45);
@@ -1666,23 +1667,57 @@ label {
   --my-report-match-border: rgba(180, 83, 9, 0.4);
   --my-report-match-fg: #92400e;
 }
+/* Tablet/desktop: the footer sits at the bottom of the card, so cards in a row line up
+   however long their text. (Phones lay the card body out as grid cells instead.) */
+@media (min-width: 600px) {
+  :root #items .my-reports-grid .listing-card .listing-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+  }
+}
 .my-report-panel {
   display: grid;
   gap: 0.6rem;
   min-width: 0;
-  margin-top: 0.75rem;
+  margin-top: auto;
   padding-top: 0.75rem;
   border-top: 1px solid var(--clay-edge, var(--border));
 }
-.my-report-status {
+:root #items .my-reports-grid .listing-facts {
+  margin-bottom: 0.75rem;
+}
+/* Long details never stretch a card: location on one line (full text on hover), the
+   description keeps its 2-line clamp, and the full text is in the Edit dialog. */
+:root #items .my-reports-grid .listing-facts li:first-child > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:root #items .my-reports-grid .listing-more {
+  display: none !important;
+}
+
+.my-report-meta {
   display: flex;
   align-items: center;
-  gap: 0.45rem;
-  margin: 0;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 1.875rem;
+}
+.my-report-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
   color: var(--text-main);
   font-size: 0.8125rem;
   font-weight: 650;
-  line-height: 1.35;
+}
+.my-report-status-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .my-report-dot {
   flex: none;
@@ -1691,7 +1726,8 @@ label {
   border-radius: 50%;
   background: var(--text-muted);
 }
-.my-report-status--lost .my-report-dot {
+.my-report-status--lost .my-report-dot,
+.my-report-status--hidden .my-report-dot {
   background: var(--badge-lost-fg, #ef4444);
 }
 .my-report-status--found .my-report-dot {
@@ -1700,77 +1736,135 @@ label {
 .my-report-status--returned .my-report-dot {
   background: var(--badge-claimed-fg, #3b82f6);
 }
-.my-report-signals {
+
+.my-report-counts {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  min-width: 0;
+  flex: none;
+  gap: 0.35rem;
+  margin-left: auto;
 }
-.my-report-signal {
+.my-report-count {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  min-height: 2rem;
-  padding: 0.25rem 0.7rem;
+  gap: 0.25rem;
+  height: 1.75rem;
+  padding: 0 0.55rem;
   border: 1px solid var(--well-border, var(--border));
   border-radius: 999px;
   background: var(--well-bg, transparent);
   color: var(--text-main);
   font: inherit;
   font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 650;
-  line-height: 1.2;
+  line-height: 1;
   white-space: nowrap;
 }
-.my-report-signal > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.my-report-count.is-zero {
+  background: transparent;
+  color: var(--text-muted);
 }
-button.my-report-signal {
+.my-report-count.is-zero > [aria-hidden] {
+  opacity: 0.55;
+}
+button.my-report-count {
   cursor: pointer;
 }
-button.my-report-signal:hover {
+button.my-report-count:hover {
   border-color: var(--blue-main);
 }
-button.my-report-signal:focus-visible {
+button.my-report-count:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
 }
-.my-report-signal.is-empty {
-  color: var(--text-muted);
-}
-.my-report-signal.is-empty .my-report-signal-icon {
-  opacity: 0.6;
-}
-.my-report-signal.is-new {
+.my-report-count.is-new {
   border-color: var(--badge-claimed-border, var(--blue-main));
   background: var(--badge-claimed-bg, transparent);
   color: var(--badge-claimed-fg, var(--blue-main));
 }
-.my-report-signal.is-match {
+.my-report-count.is-match {
   border-color: var(--my-report-match-border);
   background: var(--my-report-match-bg);
   color: var(--my-report-match-fg);
 }
-/* Buttons share a row while each gets at least 6.25rem; when they do not fit, the
-   leftover one takes the full next row (e.g. Edit | Mark returned, then Delete),
-   so a label is never squeezed and no half-empty row is left behind. */
+.my-report-count-extra {
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+/* Actions: main action + Edit share the row; Delete is in the "⋯" menu. */
 .my-report-actions {
   display: flex;
-  flex-wrap: wrap;
+  align-items: stretch;
   gap: 0.4rem;
 }
-.my-report-action {
+.my-report-btn {
   display: inline-flex;
-  flex: 1 1 6.25rem;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  min-height: 2.5rem;
-  margin: 0;
+  height: 2.5rem;
+  padding: 0 0.6rem;
+  border: 1px solid var(--control-border, var(--border));
   border-radius: 8px;
+  background: transparent;
+  color: var(--blue-main);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 700;
   white-space: nowrap;
+  cursor: pointer;
+}
+.my-report-btn:hover {
+  background: var(--option-hover, rgba(59, 130, 246, 0.1));
+}
+/* The main action gets a little more of the row than Edit, so its longer label breathes. */
+.my-report-btn--primary {
+  flex-grow: 1.4;
+}
+.my-report-btn--primary,
+.my-report-btn--primary:hover {
+  border-color: transparent;
+  background: var(--pill-active-bg, #1d4ed8);
+  color: var(--pill-active-fg, #ffffff);
+}
+.my-report-btn--primary:hover {
+  filter: brightness(1.08);
+}
+.my-report-btn:focus-visible,
+:root .my-report-more-btn:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+.my-report-more {
+  flex: none;
+}
+:root .my-report-more-btn {
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: 0;
+  border: 1px solid var(--control-border, var(--border));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+:root .my-report-more-btn:hover,
+:root .my-report-more-btn[aria-expanded='true'] {
+  color: var(--text-main);
+  background: var(--option-hover, rgba(59, 130, 246, 0.1));
+}
+/* The shared menu opens to the left on vault cards; here it opens upward, right-aligned. */
+:root .my-report-more .belonging-menu {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 0.35rem);
+  min-width: 9.5rem;
 }
 .edit-report-ref {
   white-space: nowrap;
@@ -1867,16 +1961,6 @@ button.my-report-signal:focus-visible {
   color: var(--text-muted);
   font-size: 0.8rem;
   line-height: 1.45;
-}
-/* Hidden reports in My Reports; long status lines keep the dot by the first line. */
-.my-report-status--hidden .my-report-dot {
-  background: var(--badge-lost-fg, #ef4444);
-}
-.my-report-status {
-  align-items: flex-start;
-}
-.my-report-dot {
-  margin-top: 0.38em;
 }
 @media (max-width: 599px) {
   :root .listing-card .listing-actions .listing-flag-btn {

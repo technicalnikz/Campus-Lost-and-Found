@@ -352,13 +352,16 @@
   :root #items .listing-card .listing-body > .my-report-panel {
     grid-column: 1 / -1;
   }
-  .my-report-signal {
-    min-height: 2.25rem;
+  /* 44px touch targets on phones. */
+  .my-report-btn,
+  :root .my-report-more-btn {
+    height: 2.75rem;
   }
-  /* 44px tall for thumbs; wrapping comes from home.css (three in a row from
-     ~400px, otherwise two plus a full-width Delete). */
-  .my-report-action {
-    min-height: 2.75rem;
+  :root .my-report-more-btn {
+    width: 2.75rem;
+  }
+  .my-report-count {
+    height: 2rem;
   }
 }
 

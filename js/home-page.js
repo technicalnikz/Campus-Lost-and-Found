@@ -957,7 +957,7 @@ function renderItemsGrid(items) {
               : ''
           }
           <ul class="listing-facts">
-            <li><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
+            <li title="${escapeHtml(item.location || '')}"><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
             <li><span class="listing-fact-icon" aria-hidden="true">🕐</span><span>${cardTimeHtml(item.createdAt || item.date, 'Reported')}</span></li>
             ${item.claimedAt ? `<li><span class="listing-fact-icon" aria-hidden="true">✅</span><span>${cardTimeHtml(item.claimedAt, 'Claimed')}</span></li>` : ''}
           </ul>
@@ -984,54 +984,86 @@ function isItemClaimed(item) {
 // ── My Reports: owner panel on each of the student's own report cards ──────
 // Status, finder alerts, possible matches and Edit / Mark returned / Delete.
 // Everything resolves between students: no approval step.
+// One compact footer per card: a single status + counters row (always the same height)
+// and one action row: the main action, Edit, and a "⋯" menu holding Delete.
+const MY_REPORT_STATUS = {
+  lost: { label: 'Looking', hint: 'Still looking — visible to finders on campus listings' },
+  found: { label: 'Waiting for owner', hint: 'Visible on campus listings until the owner claims it' },
+  returned: { label: 'Returned', hint: 'Returned — this report is closed' },
+  hidden: { label: 'Hidden', hint: 'Hidden after reports from several students — not shown on campus listings' },
+  archived: { label: 'Archived', hint: 'Archived — hidden from the campus listing' },
+};
+
+function myReportCountHtml({ icon, count, extra, kind, label, action, args }) {
+  const inner = `<span aria-hidden="true">${icon}</span><span class="my-report-count-num">${count}</span>${
+    extra ? `<span class="my-report-count-extra">· ${extra}</span>` : ''
+  }`;
+  // A zero stays visible (muted) so every card has the same row and positions.
+  if (!count || !action) {
+    return `<span class="my-report-count is-zero" role="img" aria-label="${label}">${inner}</span>`;
+  }
+  return `<button type="button" class="my-report-count is-${kind}" data-action="${action}"${
+    args ? ` data-args="${args}"` : ''
+  } aria-label="${label}">${inner}</button>`;
+}
+
 function myReportPanelHtml(item) {
   const summary = item.ownerSummary || {};
   const claimed = isItemClaimed(item);
   const archived = item.status === 'archived';
   const hidden = Boolean(summary.hidden);
-  const state = claimed ? 'returned' : hidden ? 'hidden' : archived ? 'archived' : item.type;
-  const statusText = claimed
-    ? 'Returned — this report is closed'
-    : hidden
-      ? 'Hidden after reports from several students — not shown on campus listings'
-      : archived
-        ? 'Archived — hidden from the campus listing'
-        : item.type === 'lost'
-          ? 'Still looking — visible to finders'
-          : 'Waiting for the owner to claim it';
+  const state = claimed ? 'returned' : hidden ? 'hidden' : archived ? 'archived' : item.type === 'found' ? 'found' : 'lost';
+  const status = MY_REPORT_STATUS[state];
 
   const alerts = Number(summary.alertCount) || 0;
   const unread = Number(summary.unreadAlertCount) || 0;
   const matches = Number(summary.matchCount) || 0;
-  const alertLabel = alerts ? `${alerts} alert${alerts === 1 ? '' : 's'}${unread ? ` · ${unread} new` : ''}` : 'No alerts';
-  const matchLabel = matches ? `${matches} possible match${matches === 1 ? '' : 'es'}` : 'No matches yet';
-  const alertSignal = alerts
-    ? `<button type="button" class="my-report-signal${unread ? ' is-new' : ''}" data-action="openNotificationsModal" aria-label="Finder alerts: ${alertLabel}. Open notifications">`
-    : '<span class="my-report-signal is-empty">';
-  const matchSignal =
-    matches && item.potentialMatch
-      ? `<button type="button" class="my-report-signal is-match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="${matchLabel}. Review the closest one">`
-      : '<span class="my-report-signal is-empty">';
+  const alertCount = myReportCountHtml({
+    icon: '🔔',
+    count: alerts,
+    extra: unread ? `${unread} new` : '',
+    kind: unread ? 'new' : 'alerts',
+    label: alerts
+      ? `${alerts} finder alert${alerts === 1 ? '' : 's'}${unread ? `, ${unread} new` : ''}. Open notifications`
+      : 'No finder alerts yet',
+    action: 'openNotificationsModal',
+  });
+  const matchCount = myReportCountHtml({
+    icon: '✨',
+    count: matches,
+    kind: 'match',
+    label: matches ? `${matches} possible match${matches === 1 ? '' : 'es'}. Review the closest one` : 'No possible matches yet',
+    action: matches && item.potentialMatch ? 'openMatchQrModal' : '',
+    args: matches && item.potentialMatch ? actionArgs(item.id, item.potentialMatch.id) : '',
+  });
 
-  const actionArgsId = actionArgs(item.id);
-  const actions = [
+  const id = actionArgs(item.id);
+  const primary = archived
+    ? ''
+    : `<button type="button" class="my-report-btn my-report-btn--primary" data-action="markReportReturned" data-args="${id}">${
+        claimed ? 'Reopen' : 'Mark returned'
+      }</button>`;
+  const edit =
     claimed || archived
       ? ''
-      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="openEditReportModal" data-args="${actionArgsId}">Edit</button>`,
-    archived
-      ? ''
-      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="markReportReturned" data-args="${actionArgsId}">${claimed ? 'Reopen' : 'Mark returned'}</button>`,
-    `<button type="button" class="btn-sm btn-del my-report-action" data-action="deleteItem" data-args="${actionArgsId}">Delete</button>`,
-  ].join('');
+      : `<button type="button" class="my-report-btn" data-action="openEditReportModal" data-args="${id}">Edit</button>`;
+  // Delete is rare and destructive: it lives in the "⋯" menu (shared with the belongings
+  // vault cards, so outside-click / Escape closing already works) and still confirms.
+  const more = `
+      <div class="belonging-menu-wrap my-report-more">
+        <button type="button" class="my-report-more-btn" aria-label="More actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}">&#8943;</button>
+        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">
+          <button type="button" role="menuitem" class="danger" data-action="deleteItem" data-args="${id}"><svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg><span>Delete report</span></button>
+        </div>
+      </div>`;
 
   return `
     <div class="my-report-panel">
-      <p class="my-report-status my-report-status--${state}"><span class="my-report-dot" aria-hidden="true"></span>${statusText}</p>
-      <div class="my-report-signals">
-        ${alertSignal}<span class="my-report-signal-icon" aria-hidden="true">🔔</span><span>${alertLabel}</span>${alerts ? '</button>' : '</span>'}
-        ${matchSignal}<span class="my-report-signal-icon" aria-hidden="true">✨</span><span>${matchLabel}</span>${matches && item.potentialMatch ? '</button>' : '</span>'}
+      <div class="my-report-meta">
+        <span class="my-report-status my-report-status--${state}" title="${escapeHtml(status.hint)}"><span class="my-report-dot" aria-hidden="true"></span><span class="my-report-status-label">${status.label}</span><span class="visually-hidden">: ${escapeHtml(status.hint)}</span></span>
+        <span class="my-report-counts">${alertCount}${matchCount}</span>
       </div>
-      <div class="my-report-actions">${actions}</div>
+      <div class="my-report-actions">${primary}${edit}${more}</div>
     </div>`;
 }
 
