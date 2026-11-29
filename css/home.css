@@ -1729,15 +1729,14 @@ label {
   color: var(--badge-claimed-fg, #3b82f6);
 }
 
-/* Long details never stretch a card: the location stays on one line on every card
-   (full text on hover via the row's title); the description keeps its 2-line clamp. */
-:root #items .listing-card .listing-facts li:first-child > span:last-child {
+/* ── My Reports only ── */
+/* Long details never stretch a card: location on one line (full text on hover), the
+   description keeps its 2-line clamp, and the full text is in the Edit dialog. */
+:root #items .my-reports-grid .listing-facts li:first-child > span:last-child {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* ── My Reports only ── */
-/* The full description is in the Edit dialog, so no "Show more" here. */
 :root #items .my-reports-grid .listing-more {
   display: none !important;
 }
@@ -1799,10 +1798,10 @@ button.my-report-count:focus-visible {
 
 /* Actions: main action + Edit share the row; Delete is in the "⋯" menu. */
 /* "⋮" menu button: same height as the status row, at its end after the counters. */
-.card-menu {
+.my-report-menu {
   flex: none;
 }
-:root .card-menu-btn {
+:root .my-report-menu-btn {
   display: grid;
   place-items: center;
   width: 1.5rem;
@@ -1815,29 +1814,29 @@ button.my-report-count:focus-visible {
   cursor: pointer;
   transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-:root .card-menu-btn svg {
+:root .my-report-menu-btn svg {
   width: 1rem;
   height: 1rem;
   fill: currentColor;
 }
-:root .card-menu-btn:hover,
-:root .card-menu-btn[aria-expanded='true'] {
+:root .my-report-menu-btn:hover,
+:root .my-report-menu-btn[aria-expanded='true'] {
   border-color: var(--control-border, var(--border));
   background: var(--option-hover, rgba(59, 130, 246, 0.1));
   color: var(--text-main);
 }
-:root .card-menu-btn:focus-visible {
+:root .my-report-menu-btn:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
 }
 /* The row is the card's last line, so the menu opens upward, right-aligned. */
-:root .card-menu .belonging-menu {
+:root .my-report-menu .belonging-menu {
   top: auto;
   right: 0;
   bottom: calc(100% + 0.35rem);
   min-width: 9.5rem;
 }
-:root .card-menu .belonging-menu button {
+:root .my-report-menu .belonging-menu button {
   min-height: 2rem;
   padding-inline: 0.6rem;
 }
@@ -1907,74 +1906,28 @@ button.my-report-count:focus-visible {
   opacity: 0.75;
 }
 
-/* Header: type badge and reference code share one line on tablet/desktop cards.
-   12px code and tighter padding save the ~10px that made it wrap; if a card is
-   still too narrow it wraps below the badge (the code itself is never cut). */
-@media (min-width: 600px) {
-  :root .listing-card .listing-ref-button {
-    gap: 0.3rem;
-    padding: 0.15rem 0.4rem;
-    font-size: 0.75rem;
-    letter-spacing: 0.02em;
-  }
-  :root #items .projects-grid .listing-card .item-badge {
-    padding: 0.15rem 0.45rem;
-    font-size: 0.75rem;
-    letter-spacing: 0.04em;
-  }
-}
-/* ── Right end of the status row on public cards: "✨ Match", then Report or "⋮" ── */
-.listing-status-actions {
-  display: flex;
-  flex: none;
+/* ── Bottom action bar on public cards (Potential Match, Remove on your own reports) ──
+   Same height and type as the My Reports owner bar, always the card's last line. */
+:root .listing-card .listing-footer .listing-action-bar {
   align-items: center;
-  gap: 0.375rem;
-  margin-left: auto;
+  gap: 0.5rem !important;
+  margin-top: 0;
 }
-:root .listing-card .listing-status-actions .listing-flag-btn {
-  margin-left: 0;
+:root .listing-card .listing-action-bar .btn-del,
+:root .listing-card .listing-action-bar .potential-match-badge {
+  height: 2rem;
+  min-height: 2rem;
+  font-size: 0.8125rem;
 }
-/* With a Match chip beside it, Report shrinks to its outlined ⚑ (tooltip + aria-label
-   keep the meaning), so the status label is not cut short. */
-.listing-status-actions:has(.listing-match-chip) .listing-flag-label {
-  display: none;
-}
-:root .listing-card .listing-status-actions:has(.listing-match-chip) .listing-flag-btn {
-  justify-content: center;
-  min-width: 1.5rem;
-  padding-inline: 0.3rem;
-}
-/* Potential Match: a soft amber chip, same height as Report, never louder than the title. */
-.listing-match-chip {
+/* Compact and pinned right; overrides the phone rule that stretches .card-actions buttons. */
+:root .listing-card .listing-action-bar .btn-del {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 0.25rem;
-  height: 1.5rem;
-  padding: 0 0.55rem;
-  border: 1px solid var(--match-chip-border, rgba(245, 158, 11, 0.45));
-  border-radius: 6px;
-  background: var(--match-chip-bg, rgba(245, 158, 11, 0.12));
-  color: var(--match-chip-fg, #fcd34d);
-  font: inherit;
-  font-size: 0.75rem;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
-  cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-[data-theme='light'] .listing-match-chip {
-  --match-chip-border: rgba(217, 119, 6, 0.45);
-  --match-chip-bg: rgba(245, 158, 11, 0.12);
-  --match-chip-fg: #92400e;
-}
-.listing-match-chip:hover {
-  border-color: var(--match-chip-fg, #fcd34d);
-  background: var(--match-chip-hover, rgba(245, 158, 11, 0.22));
-}
-.listing-match-chip:focus-visible {
-  outline: 2px solid var(--blue-main);
-  outline-offset: 2px;
+  justify-content: center;
+  margin-left: auto;
+  padding: 0 0.85rem !important;
+  border-radius: 8px;
 }
 .flag-reasons {
   display: grid;
@@ -2048,9 +2001,11 @@ button.my-report-count:focus-visible {
     min-height: 2.5rem;
     padding-inline: 0.6rem;
   }
-  .listing-match-chip {
-    height: 2rem;
-    padding-inline: 0.65rem;
+  /* Thumb-sized bottom bar, matching the My Reports owner bar on phones. */
+  :root .listing-card .listing-action-bar .btn-del,
+  :root .listing-card .listing-action-bar .potential-match-badge {
+    height: 2.25rem;
+    min-height: 2.25rem;
   }
   /* Still thumb-sized in the slim status row, and every status row is the same height. */
   :root .listing-card .listing-status-row .listing-flag-btn {

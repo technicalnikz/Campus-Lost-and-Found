@@ -918,35 +918,40 @@ function renderItemsGrid(items) {
 
       let matchBadgeHtml = '';
       if (item.potentialMatch && currentUser) {
-        matchBadgeHtml = `<button type="button" class="listing-match-chip" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="View potential match for ${escapeHtml(item.title)}"><span aria-hidden="true">✨</span>Match</button>`;
+        matchBadgeHtml = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
       }
 
       // Admins and the reporter can both remove a report, lost/found/claimed alike -
       // item.canResolve already means "admin or the reporter" (see publicItemView in
       // routes/itemRoutes.js), and the server re-checks the same thing before deleting.
       const canDelete = currentUser?.role === 'admin' || Boolean(item.canResolve);
-      // My Reports has its own owner counters and menu.
+      const delBtnHtml = canDelete
+        ? `<button class="btn-sm btn-del" data-action="deleteItem" data-args="${actionArgs(item.id)}">Remove</button>`
+        : '';
+      // My Reports swaps the badge + Remove button for the owner panel below.
       const isMyReportsView = currentFilter === 'mine' && Boolean(item.ownerSummary);
       // Signed-in students can report someone else's lost/found listing (community flags).
-      // Your own cards (and admins) get the "⋮" menu in that slot instead; never both.
+      // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
       const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
       const flagBtnHtml = canFlag
         ? item.viewerFlagged
-          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing" title="You reported this listing"><span aria-hidden="true">⚑</span><span class="listing-flag-label">Reported</span></button>'
-          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}" title="Report this listing"><span aria-hidden="true">⚑</span><span class="listing-flag-label">Report</span></button>`
+          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing">⚑ Reported</button>'
+          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}">⚑ Report</button>`
         : '';
-      const ownerMenuHtml = canDelete
-        ? cardMenuHtml(item, [{ action: 'deleteItem', icon: 'trash', label: 'Remove report', danger: true }])
-        : '';
-      // Footer: one line on every card, so footers line up across a row. Status on the
-      // left; on the right at most a "✨ Match" chip plus Report (others' cards) or "⋮"
-      // (your own). My Reports shows its alert / match counters and its own menu instead.
-      const statusTrailingHtml = isMyReportsView
-        ? myReportCountsHtml(item) + myReportMenuHtml(item)
-        : matchBadgeHtml || flagBtnHtml || ownerMenuHtml
-          ? `<span class="listing-status-actions">${matchBadgeHtml}${flagBtnHtml}${ownerMenuHtml}</span>`
+      // The muted "Report" link sits at the end of the status row (the same slot the owner
+      // counters use in My Reports), so it never needs a row of its own.
+      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
+      const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) + myReportMenuHtml(item) : flagBtnHtml;
+      // Footer: the shared status row on every card. In My Reports it is the only line
+      // (counters and the "⋮" menu at its end). Elsewhere a compact action bar follows when
+      // there is something to do (Potential Match left, Remove pinned right on your reports).
+      const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
+      const actionBarHtml = isMyReportsView
+        ? ''
+        : actionsHtml
+          ? `<div class="card-actions listing-actions listing-action-bar">${actionsHtml}</div>`
           : '';
-      const footerHtml = `<div class="listing-footer"><div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div></div>`;
+      const footerHtml = `<div class="listing-footer">${statusRowHtml}${actionBarHtml}</div>`;
 
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl
@@ -1084,45 +1089,27 @@ function myReportCountsHtml(item) {
 // Edit (Reopen on a returned report) and Delete. Returns are normally confirmed in the
 // conversation; a return outside the app is closed from the Edit dialog. The menu is the
 // shared one from the belongings vault, so outside click and Escape already close it.
-const CARD_MENU_ICONS = {
-  edit: '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-  reopen: '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>',
-  trash: '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>',
-};
-
-// "⋮" menu at the end of a card's status row. entries: [{ action, icon, label, danger }].
-// It is the shared belongings-vault menu, so outside click and Escape already close it.
-function cardMenuHtml(item, entries) {
-  const buttons = entries
-    .map(
-      ({ action, icon, label, danger }) =>
-        `<button type="button" role="menuitem"${danger ? ' class="danger"' : ''} data-action="cardMenuAction" data-args="${actionArgs(action, item.id)}">${CARD_MENU_ICONS[icon]}<span>${label}</span></button>`
-    )
-    .join('');
+function myReportMenuHtml(item) {
+  const claimed = isItemClaimed(item);
+  const archived = item.status === 'archived';
+  const menuItem = (action, icon, label, cls = '') =>
+    `<button type="button" role="menuitem"${cls ? ` class="${cls}"` : ''} data-action="myReportMenuAction" data-args="${actionArgs(action, item.id)}">${icon}<span>${label}</span></button>`;
+  const main = archived
+    ? ''
+    : claimed
+      ? menuItem('markReportReturned', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>', 'Reopen report')
+      : menuItem('openEditReportModal', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>', 'Edit report');
   return `
-      <div class="belonging-menu-wrap card-menu">
-        <button type="button" class="card-menu-btn" aria-label="Actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
-        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">${buttons}</div>
+      <div class="belonging-menu-wrap my-report-menu">
+        <button type="button" class="my-report-menu-btn" aria-label="Actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
+        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">
+          ${main}${menuItem('deleteItem', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>', 'Delete report', 'danger')}
+        </div>
       </div>`;
 }
 
-// My Reports: Edit (Reopen once returned) and Delete. Returns are normally confirmed in
-// the conversation; a return outside the app is closed from the Edit dialog.
-function myReportMenuHtml(item) {
-  const entries = [];
-  if (item.status !== 'archived') {
-    entries.push(
-      isItemClaimed(item)
-        ? { action: 'markReportReturned', icon: 'reopen', label: 'Reopen report' }
-        : { action: 'openEditReportModal', icon: 'edit', label: 'Edit report' }
-    );
-  }
-  entries.push({ action: 'deleteItem', icon: 'trash', label: 'Delete report', danger: true });
-  return cardMenuHtml(item, entries);
-}
-
 // Close the menu, then run the item's action (Delete still opens its confirm dialog).
-function cardMenuAction(action, id) {
+function myReportMenuAction(action, id) {
   const actions = { openEditReportModal, markReportReturned, deleteItem };
   closeBelongingMenus();
   actions[action]?.(id);
