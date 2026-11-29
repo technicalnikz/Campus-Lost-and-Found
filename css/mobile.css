@@ -352,9 +352,13 @@
   :root #items .listing-card .listing-body > .listing-footer {
     grid-column: 1 / -1;
   }
-  /* Slim but still thumb-friendly on phones: 36px buttons, 26px counters. */
-  .my-report-btn {
-    height: 2.25rem;
+  /* Slim but still thumb-friendly on phones: 32px "⋮" button, 40px menu rows, 26px counters. */
+  :root .my-report-menu-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+  :root .my-report-menu .belonging-menu button {
+    min-height: 2.5rem;
   }
   .my-report-count {
     height: 1.625rem;

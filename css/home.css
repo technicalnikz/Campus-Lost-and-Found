@@ -1797,43 +1797,48 @@ button.my-report-count:focus-visible {
 }
 
 /* Actions: main action + Edit share the row; Delete is in the "⋯" menu. */
-.my-report-actions {
-  display: flex;
-  gap: 0.5rem;
+/* "⋮" menu button: same height as the status row, at its end after the counters. */
+.my-report-menu {
+  flex: none;
 }
-/* Two equal, slim buttons: neutral Edit/Reopen and a subtle danger-outline Delete. */
-.my-report-btn {
-  display: inline-flex;
-  flex: 1 1 0;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  height: 2rem;
-  padding: 0 0.75rem;
-  border: 1px solid var(--control-border, var(--border));
-  border-radius: 8px;
+:root .my-report-menu-btn {
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
   background: transparent;
-  color: var(--text-main);
-  font: inherit;
-  font-size: 0.8125rem;
-  font-weight: 650;
-  white-space: nowrap;
+  color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.my-report-btn:hover {
+:root .my-report-menu-btn svg {
+  width: 1rem;
+  height: 1rem;
+  fill: currentColor;
+}
+:root .my-report-menu-btn:hover,
+:root .my-report-menu-btn[aria-expanded='true'] {
+  border-color: var(--control-border, var(--border));
   background: var(--option-hover, rgba(59, 130, 246, 0.1));
+  color: var(--text-main);
 }
-.my-report-btn--danger {
-  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.4));
-  color: var(--badge-lost-fg, #dc2626);
-}
-.my-report-btn--danger:hover {
-  background: var(--badge-lost-bg, rgba(239, 68, 68, 0.1));
-}
-.my-report-btn:focus-visible {
+:root .my-report-menu-btn:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
+}
+/* The row is the card's last line, so the menu opens upward, right-aligned. */
+:root .my-report-menu .belonging-menu {
+  top: auto;
+  right: 0;
+  bottom: calc(100% + 0.35rem);
+  min-width: 9.5rem;
+}
+:root .my-report-menu .belonging-menu button {
+  min-height: 2rem;
+  padding-inline: 0.6rem;
 }
 /* Edit dialog: quiet manual "returned" link, on the left of Cancel / Save. */
 /* Its own row above Cancel / Save, so the two buttons never wrap apart. */

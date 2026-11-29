@@ -915,14 +915,13 @@ function renderItemsGrid(items) {
       // The muted "Report" link sits at the end of the status row (the same slot the owner
       // counters use in My Reports), so it never needs a row of its own.
       const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml;
-      const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) : flagBtnHtml;
-      // Footer, the same order on every card: the shared status row, then a compact action
-      // bar at the very bottom. My Reports uses the owner bar (Edit or Reopen, Delete);
-      // other views show it only when there is something to do (Potential Match on the
-      // left, Remove pinned right on your own reports).
+      const statusTrailingHtml = isMyReportsView ? myReportCountsHtml(item) + myReportMenuHtml(item) : flagBtnHtml;
+      // Footer: the shared status row on every card. In My Reports it is the only line
+      // (counters and the "⋮" menu at its end). Elsewhere a compact action bar follows when
+      // there is something to do (Potential Match left, Remove pinned right on your reports).
       const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
       const actionBarHtml = isMyReportsView
-        ? myReportActionsHtml(item)
+        ? ''
         : actionsHtml
           ? `<div class="card-actions listing-actions listing-action-bar">${actionsHtml}</div>`
           : '';
@@ -994,7 +993,7 @@ function isItemClaimed(item) {
 }
 
 // ── My Reports: owner panel on each of the student's own report cards ──────
-// Status, finder alerts, possible matches and Edit (or Reopen) / Delete.
+// Status, finder alerts, possible matches and a "⋮" menu with Edit (or Reopen) / Delete.
 // Everything resolves between students: no approval step.
 // ── Card status (shared by every lost/found card) ──────────────────────────
 // One slim "what's happening with it now" indicator. Hidden and Archived only ever
@@ -1060,22 +1059,34 @@ function myReportCountsHtml(item) {
   return `<span class="my-report-counts">${alertCount}${matchCount}</span>`;
 }
 
-// ── My Reports only: owner action bar, two slim buttons ──────────────────────
-// Returns are normally confirmed in the conversation, so the card has no "Mark returned"
-// button: Edit (or Reopen on a returned report) and Delete. Closing a report by hand,
-// for a return that happened outside the app, is at the bottom of the Edit dialog.
-function myReportActionsHtml(item) {
+// ── My Reports only: "⋮" menu at the end of the status row ─────────────────
+// Edit (Reopen on a returned report) and Delete. Returns are normally confirmed in the
+// conversation; a return outside the app is closed from the Edit dialog. The menu is the
+// shared one from the belongings vault, so outside click and Escape already close it.
+function myReportMenuHtml(item) {
   const claimed = isItemClaimed(item);
   const archived = item.status === 'archived';
-  const id = actionArgs(item.id);
+  const menuItem = (action, icon, label, cls = '') =>
+    `<button type="button" role="menuitem"${cls ? ` class="${cls}"` : ''} data-action="myReportMenuAction" data-args="${actionArgs(action, item.id)}">${icon}<span>${label}</span></button>`;
   const main = archived
     ? ''
     : claimed
-      ? `<button type="button" class="my-report-btn" data-action="markReportReturned" data-args="${id}" aria-label="Reopen ${escapeHtml(item.title)}">Reopen</button>`
-      : `<button type="button" class="my-report-btn" data-action="openEditReportModal" data-args="${id}" aria-label="Edit ${escapeHtml(item.title)}">Edit</button>`;
-  // Delete still asks for confirmation (deleteItem opens the confirm dialog).
-  const del = `<button type="button" class="my-report-btn my-report-btn--danger" data-action="deleteItem" data-args="${id}" aria-label="Delete ${escapeHtml(item.title)}">Delete</button>`;
-  return `<div class="my-report-actions">${main}${del}</div>`;
+      ? menuItem('markReportReturned', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>', 'Reopen report')
+      : menuItem('openEditReportModal', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>', 'Edit report');
+  return `
+      <div class="belonging-menu-wrap my-report-menu">
+        <button type="button" class="my-report-menu-btn" aria-label="Actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
+        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">
+          ${main}${menuItem('deleteItem', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>', 'Delete report', 'danger')}
+        </div>
+      </div>`;
+}
+
+// Close the menu, then run the item's action (Delete still opens its confirm dialog).
+function myReportMenuAction(action, id) {
+  const actions = { openEditReportModal, markReportReturned, deleteItem };
+  closeBelongingMenus();
+  actions[action]?.(id);
 }
 
 const REPORT_CATEGORIES = [
@@ -1819,9 +1830,11 @@ function closeAuthRequiredModal() {
 
 function closeBelongingMenus() {
   document.querySelectorAll('.belonging-menu.open').forEach((menu) => {
+    const hadFocus = menu.contains(document.activeElement);
     menu.classList.remove('open');
     menu.parentElement?.classList.remove('menu-open');
     menu.previousElementSibling?.setAttribute('aria-expanded', 'false');
+    if (hadFocus) menu.previousElementSibling?.focus();
   });
 }
 
