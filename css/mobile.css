@@ -365,9 +365,67 @@
   }
 }
 
-/* Desktop/tablet: the private group keeps one gap before it, not between its chips. */
+/* ── Filter row, tablet and desktop (640px+) ─────────────────────────────
+   Search gets the full width; the chips form one full-width row under it, so
+   both edges line up with the search box. One chip style for all six (the
+   private ones differ only by their icon), 38px tall, 8px radius, 8px gaps.
+   The layout follows the row's own width (a container query), because the
+   space beside the listings differs from the viewport width. */
 @media (min-width: 640px) {
-  .filter-chips .chip-my-vault + .chip-my-vault {
-    margin-left: 0;
+  :root .filter-row {
+    container-type: inline-size;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+  :root .filter-row .search-box {
+    flex: none;
+    width: 100%;
+    min-width: 0;
+  }
+  /* Narrow row: a 4-column grid that fills the width, as on phones.
+     Row 1: All / Lost / Found / Claimed. Row 2: the two private chips, half each. */
+  :root .filter-chips {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.5rem;
+    width: 100%;
+  }
+  :root .filter-chips .chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    min-width: 0;
+    height: 2.375rem;
+    margin: 0;
+    padding: 0 0.9rem;
+    border-radius: 8px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  :root .filter-chips .chip.chip-my-vault {
+    grid-column: span 2;
+  }
+  /* Same neutral look as the status chips when not selected (selected uses the shared active pill). */
+  :root .filter-chips .chip.chip-my-vault:not(.active) {
+    border-color: var(--control-border) !important;
+    background: var(--control-bg) !important;
+    color: var(--text-muted) !important;
+  }
+  :root .filter-chips .chip.chip-my-vault:not(.active):hover {
+    color: var(--text-main) !important;
+  }
+}
+/* Wide enough for all six on one line: status chips left, private chips right. */
+@container (min-width: 40rem) {
+  :root .filter-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  :root .filter-chips .chip:not(.chip-my-vault) + .chip-my-vault {
+    margin-left: auto;
   }
 }
