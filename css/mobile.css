@@ -353,11 +353,11 @@
     grid-column: 1 / -1;
   }
   /* Slim but still thumb-friendly on phones: 32px "⋮" button, 40px menu rows, 26px counters. */
-  :root .my-report-menu-btn {
+  :root .card-menu-btn {
     width: 2rem;
     height: 2rem;
   }
-  :root .my-report-menu .belonging-menu button {
+  :root .card-menu .belonging-menu button {
     min-height: 2.5rem;
   }
   .my-report-count {
