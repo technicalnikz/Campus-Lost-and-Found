@@ -348,8 +348,8 @@
 }
 
 @media (max-width: 599px) {
-  /* The owner panel spans the whole card under the thumbnail (see listing cards). */
-  :root #items .listing-card .listing-body > .my-report-panel {
+  /* The card footer (status row + actions) spans the whole card under the thumbnail. */
+  :root #items .listing-card .listing-body > .listing-footer {
     grid-column: 1 / -1;
   }
   /* Slim but still thumb-friendly on phones: 36px buttons, 26px counters. */

@@ -1654,8 +1654,7 @@ label {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
-/* ── My Reports: compact owner footer on the student's own report cards ──────
-   One status + counters row (same height on every card) and one action row.
+/* ── Card status and the My Reports owner bar ─────────────────────────────
    Theme tokens only, so light and dark need no separate rules. */
 :root {
   --my-report-match-bg: rgba(245, 158, 11, 0.14);
@@ -1667,26 +1666,70 @@ label {
   --my-report-match-border: rgba(180, 83, 9, 0.4);
   --my-report-match-fg: #92400e;
 }
-/* Tablet/desktop: the footer sits at the bottom of the card, so cards in a row line up
-   however long their text. (Phones lay the card body out as grid cells instead.) */
-@media (min-width: 600px) {
-  :root #items .my-reports-grid .listing-card .listing-body {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-  }
-}
-.my-report-panel {
+/* ── Card footer (every lost/found card): the shared status row, then actions ──
+   The facts above already sit at the bottom of the card with their own divider, so
+   footers line up across a row without another separator. */
+.listing-footer {
   display: grid;
   gap: 0.5rem;
   min-width: 0;
-  margin-top: auto;
-  padding-top: 0.6rem;
-  border-top: 1px solid var(--clay-edge, var(--border));
+  padding-top: 0.15rem;
 }
-:root #items .my-reports-grid .listing-facts {
-  margin-bottom: 0.75rem;
+:root .listing-card .listing-footer .listing-actions {
+  margin-top: 0;
 }
+.listing-status-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  min-height: 1.5rem;
+}
+/* Shared status indicator: a dot and a short label. Active states get a solid,
+   coloured dot; closed ones (Returned, Archived) a hollow ring and muted text. */
+.status-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.status-indicator-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.status-indicator-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.status-indicator--looking .status-indicator-dot,
+.status-indicator--hidden .status-indicator-dot {
+  background: var(--badge-lost-fg, #ef4444);
+}
+.status-indicator--waiting .status-indicator-dot {
+  background: var(--badge-found-fg, #22c55e);
+}
+.status-indicator--returned,
+.status-indicator--archived {
+  color: var(--text-muted);
+}
+.status-indicator--returned .status-indicator-dot,
+.status-indicator--archived .status-indicator-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+}
+.status-indicator--returned .status-indicator-dot {
+  color: var(--badge-claimed-fg, #3b82f6);
+}
+
+/* ── My Reports only ── */
 /* Long details never stretch a card: location on one line (full text on hover), the
    description keeps its 2-line clamp, and the full text is in the Edit dialog. */
 :root #items .my-reports-grid .listing-facts li:first-child > span:last-child {
@@ -1696,45 +1739,6 @@ label {
 }
 :root #items .my-reports-grid .listing-more {
   display: none !important;
-}
-
-.my-report-meta {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  min-width: 0;
-  min-height: 1.5rem;
-}
-.my-report-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  min-width: 0;
-  color: var(--text-main);
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
-.my-report-status-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.my-report-dot {
-  flex: none;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  background: var(--text-muted);
-}
-.my-report-status--lost .my-report-dot,
-.my-report-status--hidden .my-report-dot {
-  background: var(--badge-lost-fg, #ef4444);
-}
-.my-report-status--found .my-report-dot {
-  background: var(--badge-found-fg, #22c55e);
-}
-.my-report-status--returned .my-report-dot {
-  background: var(--badge-claimed-fg, #3b82f6);
 }
 
 .my-report-counts {
@@ -1872,7 +1876,7 @@ button.my-report-count:focus-visible {
 
 /* ── Report a listing (community flags) ── */
 /* Muted on purpose: a rare action that should not compete with the card. */
-:root .listing-card .listing-actions .listing-flag-btn {
+:root .listing-card .listing-flag-btn {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -1883,15 +1887,20 @@ button.my-report-count:focus-visible {
   font-size: 0.75rem;
   font-weight: 600;
 }
-:root .listing-card .listing-actions .listing-flag-btn:not(:disabled):hover {
+:root .listing-card .listing-flag-btn:not(:disabled):hover {
   border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.35));
   color: var(--badge-lost-fg, #f87171);
 }
-:root .listing-card .listing-actions .listing-flag-btn:focus-visible {
+:root .listing-card .listing-flag-btn:focus-visible {
   outline: 2px solid var(--blue-main);
   outline-offset: 2px;
 }
-:root .listing-card .listing-actions .listing-flag-btn:disabled {
+/* In the status row it is a slim trailing link, not a full-height button. */
+:root .listing-card .listing-status-row .listing-flag-btn {
+  min-height: 1.5rem;
+  padding: 0.1rem 0.4rem;
+}
+:root .listing-card .listing-flag-btn:disabled {
   cursor: default;
   opacity: 0.75;
 }
@@ -1963,8 +1972,15 @@ button.my-report-count:focus-visible {
   line-height: 1.45;
 }
 @media (max-width: 599px) {
-  :root .listing-card .listing-actions .listing-flag-btn {
+  :root .listing-card .listing-flag-btn {
     min-height: 2.5rem;
     padding-inline: 0.6rem;
+  }
+  /* Still thumb-sized in the slim status row, and every status row is the same height. */
+  :root .listing-card .listing-status-row .listing-flag-btn {
+    min-height: 2rem;
+  }
+  .listing-status-row {
+    min-height: 2rem;
   }
 }
