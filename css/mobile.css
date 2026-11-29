@@ -312,3 +312,59 @@
     transform: none !important;
   }
 }
+
+/* ── My Reports chip and cards (phones, up to 639px) ───────────────────────
+   Covers 600–639px too, where responsive.css still used a 3-column chip grid
+   that would leave "My Reports" alone on a third row. */
+@media (max-width: 639px) {
+  .filter-chips {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    grid-auto-flow: row !important;
+  }
+  /* Row 1: All / Lost / Found / Claimed. Row 2: the two private chips, half each.
+     Same two rows as before My Reports existed, so nothing below shifts. */
+  .filter-chips .chip.chip-my-vault {
+    grid-column: span 2 !important;
+    grid-row: auto !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    min-width: 0;
+    overflow: hidden;
+    padding-inline: 0.4rem;
+    white-space: nowrap;
+  }
+  .filter-chips .chip-my-vault .my-belongings-icon,
+  .filter-chips .chip-my-vault .my-belongings-count {
+    display: inline;
+  }
+}
+/* Very narrow phones: drop the counts before anything can clip. */
+@media (max-width: 374px) {
+  .filter-chips .chip-my-vault .my-belongings-count {
+    display: none;
+  }
+}
+
+@media (max-width: 599px) {
+  /* The owner panel spans the whole card under the thumbnail (see listing cards). */
+  :root #items .listing-card .listing-body > .my-report-panel {
+    grid-column: 1 / -1;
+  }
+  .my-report-signal {
+    min-height: 2.25rem;
+  }
+  /* 44px tall for thumbs; wrapping comes from home.css (three in a row from
+     ~400px, otherwise two plus a full-width Delete). */
+  .my-report-action {
+    min-height: 2.75rem;
+  }
+}
+
+/* Desktop/tablet: the private group keeps one gap before it, not between its chips. */
+@media (min-width: 640px) {
+  .filter-chips .chip-my-vault + .chip-my-vault {
+    margin-left: 0;
+  }
+}

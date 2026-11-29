@@ -1654,3 +1654,233 @@ label {
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+/* ── My Reports: owner panel on the student's own report cards ──────────────
+   Built from theme tokens only, so light and dark need no separate rules. */
+:root {
+  --my-report-match-bg: rgba(245, 158, 11, 0.14);
+  --my-report-match-border: rgba(245, 158, 11, 0.45);
+  --my-report-match-fg: #fcd34d;
+}
+[data-theme='light'] {
+  --my-report-match-bg: rgba(217, 119, 6, 0.1);
+  --my-report-match-border: rgba(180, 83, 9, 0.4);
+  --my-report-match-fg: #92400e;
+}
+.my-report-panel {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--clay-edge, var(--border));
+}
+.my-report-status {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.my-report-dot {
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.my-report-status--lost .my-report-dot {
+  background: var(--badge-lost-fg, #ef4444);
+}
+.my-report-status--found .my-report-dot {
+  background: var(--badge-found-fg, #22c55e);
+}
+.my-report-status--returned .my-report-dot {
+  background: var(--badge-claimed-fg, #3b82f6);
+}
+.my-report-signals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  min-width: 0;
+}
+.my-report-signal {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  min-height: 2rem;
+  padding: 0.25rem 0.7rem;
+  border: 1px solid var(--well-border, var(--border));
+  border-radius: 999px;
+  background: var(--well-bg, transparent);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 650;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.my-report-signal > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.my-report-signal {
+  cursor: pointer;
+}
+button.my-report-signal:hover {
+  border-color: var(--blue-main);
+}
+button.my-report-signal:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+.my-report-signal.is-empty {
+  color: var(--text-muted);
+}
+.my-report-signal.is-empty .my-report-signal-icon {
+  opacity: 0.6;
+}
+.my-report-signal.is-new {
+  border-color: var(--badge-claimed-border, var(--blue-main));
+  background: var(--badge-claimed-bg, transparent);
+  color: var(--badge-claimed-fg, var(--blue-main));
+}
+.my-report-signal.is-match {
+  border-color: var(--my-report-match-border);
+  background: var(--my-report-match-bg);
+  color: var(--my-report-match-fg);
+}
+/* Buttons share a row while each gets at least 6.25rem; when they do not fit, the
+   leftover one takes the full next row (e.g. Edit | Mark returned, then Delete),
+   so a label is never squeezed and no half-empty row is left behind. */
+.my-report-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.my-report-action {
+  display: inline-flex;
+  flex: 1 1 6.25rem;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 2.5rem;
+  margin: 0;
+  border-radius: 8px;
+  white-space: nowrap;
+}
+.edit-report-ref {
+  white-space: nowrap;
+}
+
+/* ── Report a listing (community flags) ── */
+/* Muted on purpose: a rare action that should not compete with the card. */
+:root .listing-card .listing-actions .listing-flag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 2rem;
+  margin-left: auto;
+  border-color: transparent;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+:root .listing-card .listing-actions .listing-flag-btn:not(:disabled):hover {
+  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.35));
+  color: var(--badge-lost-fg, #f87171);
+}
+:root .listing-card .listing-actions .listing-flag-btn:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+:root .listing-card .listing-actions .listing-flag-btn:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.flag-reasons {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0 0 0.9rem;
+  padding: 0;
+  border: 0;
+}
+.flag-reasons legend {
+  margin-bottom: 0.5rem;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+/* The reason rows are labels, so the general popup label style (blue, bold,
+   inline-block, !important colours in both themes) would apply; scoped back here. */
+:root[data-theme] #flagListingModal label.flag-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  min-height: 2.75rem;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--well-border, var(--border));
+  border-radius: 12px;
+  background: var(--well-bg, transparent);
+  color: var(--text-main) !important;
+  font-size: 0.875rem;
+  font-weight: 400 !important;
+  letter-spacing: 0;
+  line-height: 1.35;
+  cursor: pointer;
+}
+:root[data-theme] #flagListingModal label.flag-reason:has(input:checked) {
+  border-color: var(--blue-main);
+  box-shadow: 0 0 0 1px var(--blue-main);
+}
+:root #flagListingModal .flag-reason input[type='radio'] {
+  flex: none;
+  width: 1.1rem !important;
+  min-width: 0;
+  height: 1.1rem !important;
+  min-height: 0;
+  margin: 0.1rem 0 0;
+  padding: 0;
+  box-shadow: none;
+  accent-color: var(--blue-main);
+}
+.flag-reason > span {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+:root[data-theme] #flagListingModal .flag-reason strong {
+  color: var(--text-main);
+  font-weight: 700;
+}
+.flag-reason small {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.flag-listing-privacy {
+  margin: 0 0 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+/* Hidden reports in My Reports; long status lines keep the dot by the first line. */
+.my-report-status--hidden .my-report-dot {
+  background: var(--badge-lost-fg, #ef4444);
+}
+.my-report-status {
+  align-items: flex-start;
+}
+.my-report-dot {
+  margin-top: 0.38em;
+}
+@media (max-width: 599px) {
+  :root .listing-card .listing-actions .listing-flag-btn {
+    min-height: 2.5rem;
+    padding-inline: 0.6rem;
+  }
+}
