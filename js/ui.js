@@ -208,8 +208,11 @@
     if (openStack.includes(overlay)) return;
     prepare(overlay);
     const active = document.activeElement;
-    const activeIsOutside = active && active !== document.body && !active.closest(OVERLAY);
-    returnFocus.set(overlay, activeIsOutside ? active : lastOutsideControl);
+    // Remember the opener: a control outside every dialog, or one inside the dialog that is
+    // currently on top (e.g. a chat photo opening the photo viewer over the conversation).
+    const activeOverlay = active && active !== document.body ? active.closest(OVERLAY) : undefined;
+    const opener = activeOverlay === null || (activeOverlay && activeOverlay === openStack[openStack.length - 1]);
+    returnFocus.set(overlay, opener ? active : lastOutsideControl);
     openStack.push(overlay);
     syncPageScrollLock();
     // Wait a frame so content filled in by the opener is in place before focusing.
@@ -230,7 +233,10 @@
     syncPageScrollLock();
     const previous = returnFocus.get(overlay);
     returnFocus.delete(overlay);
-    if (previous && previous.isConnected && isVisible(previous) && !openStack.length) {
+    // Return focus to what opened it: always when nothing else is open, and also when it
+    // lives in the dialog underneath (e.g. a chat photo after the photo viewer closes).
+    const below = openStack[openStack.length - 1];
+    if (previous && previous.isConnected && isVisible(previous) && (!below || below.contains(previous))) {
       previous.focus({ preventScroll: true });
     }
   }

@@ -5,7 +5,12 @@
 
 /* Overrides the light theme's white popup panel, heading and paragraph colours
   (styles.css), which use !important. */
+/* Every .slip-overlay is z-index 1000 and same-level overlays paint in page order, so
+   the viewer (early in index.html) used to open *behind* a later one such as the
+   claim conversation. It opens from inside other dialogs, so it always gets the top
+   layer: above the confirm dialogs (1200, modals.css), below the splash (10000). */
 :root .slip-overlay.photo-lightbox {
+  z-index: 1300;
   padding: 0;
   background: rgba(2, 6, 23, 0.92);
   -webkit-backdrop-filter: blur(8px);
