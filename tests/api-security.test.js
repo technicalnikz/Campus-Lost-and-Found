@@ -3078,3 +3078,67 @@ test('editing a report keeps its identity, QR and alerts, swaps the photo, and r
   });
   assert.equal(other.status, 403, 'only the poster can edit');
 });
+
+test('a rejected report edit does not leave its uploaded photo behind', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const target = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  Object.assign(target, { status: 'active', claimed: false, hiddenByFlags: false });
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const uploadsDir = path.join(dataDir, 'uploads');
+  const filesBefore = new Set(fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : []);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+    'base64'
+  );
+  const editForm = (fields) => {
+    const form = new FormData();
+    Object.entries(fields).forEach(([key, value]) => form.set(key, value));
+    form.set('photo', new Blob([png], { type: 'image/png' }), 'edit.png');
+    return form;
+  };
+  const valid = {
+    title: 'Lost green notebook',
+    category: 'Books & Documents',
+    location: 'Library',
+    desc: 'Green notebook with a fabric cover.',
+  };
+
+  // Not the poster, and a bad field: both are refused after the photo was stored.
+  const otherCookie = await login('match.student@my.cspc.edu.ph', studentPassword);
+  const notOwner = await fetch(`${baseUrl}/api/items/${target.id}`, {
+    method: 'PATCH',
+    headers: { Cookie: otherCookie },
+    body: editForm(valid),
+  });
+  assert.equal(notOwner.status, 403);
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const invalid = await fetch(`${baseUrl}/api/items/${target.id}`, {
+    method: 'PATCH',
+    headers: { Cookie: ownerCookie },
+    body: editForm({ ...valid, title: 'x' }),
+  });
+  assert.equal(invalid.status, 400);
+
+  // The cleanup runs just after each response finishes; allow for a slow test machine.
+  const newFiles = () =>
+    (fs.existsSync(uploadsDir) ? fs.readdirSync(uploadsDir) : []).filter((file) => !filesBefore.has(file));
+  for (let waited = 0; newFiles().length && waited < 3000; waited += 50) {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  const leftover = newFiles();
+  assert.deepEqual(leftover, [], 'photos from refused edits are removed');
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === target.id);
+  assert.equal(stored.title, target.title, 'a refused edit changes nothing');
+});
+
+test('API responses are never cached, so a saved edit is never hidden behind a stale list', async () => {
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  for (const url of ['/api/items', '/api/items?type=mine', '/api/items/stats', '/api/auth/me']) {
+    const response = await fetch(`${baseUrl}${url}`, { headers: { Cookie: studentCookie } });
+    assert.equal(response.headers.get('cache-control'), 'no-store', url);
+  }
+});
