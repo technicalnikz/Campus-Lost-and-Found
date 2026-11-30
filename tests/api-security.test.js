@@ -3044,6 +3044,23 @@ test('editing a report keeps its identity, QR and alerts, swaps the photo, and r
   assert.equal(result.newMatchCount, 1, 'the owner gets one new possible-match alert');
   assert.equal(result.potentialMatch.id, found.id);
 
+  // Listing cards: the match preview names the other report, says why it matched (never
+  // from the private verification hint), and says whose report the match is.
+  const feedItem = async (cookie, id) =>
+    (await (await fetch(`${baseUrl}/api/items`, { headers: { Cookie: cookie } })).json()).items.find(
+      (entry) => entry.id === id
+    );
+  const ownerView = (await feedItem(ownerCookie, lost.id)).potentialMatch;
+  assert.equal(ownerView.id, found.id);
+  assert.equal(ownerView.title, found.title);
+  assert.ok(ownerView.count >= 1);
+  assert.ok(ownerView.reasons.includes('Same category'), 'the shared category is given as a reason');
+  assert.ok(ownerView.reasons.length <= 3);
+  assert.equal(JSON.stringify(ownerView).includes('Engraved'), false, 'the private verification hint never shows');
+  assert.equal(ownerView.forViewer, false, 'on your own report, the match is someone else’s report');
+  assert.equal((await feedItem(ownerCookie, found.id)).potentialMatch.forViewer, true, 'a found item matching your report says so');
+  assert.equal((await feedItem(finderCookie, found.id)).potentialMatch.forViewer, false);
+
   const stored = () => JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((entry) => entry.id === lost.id);
   const afterEdit = stored();
   assert.equal(afterEdit.id, lost.id);
