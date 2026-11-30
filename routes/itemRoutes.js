@@ -653,38 +653,6 @@ function findMatch(item, allItems) {
   return findMatches(item, allItems)[0] || null;
 }
 
-// Why two reports look alike, in short card-sized phrases. Built from the same public
-// signals the scorer uses (title, category, location, description) and never from the
-// private verification hints, so a card cannot be used to probe those.
-function matchReasons(item, other) {
-  const meta = scorePotentialMatch(item, other);
-  const reasons = [];
-  if (meta.nameSimilarity >= 0.28) reasons.push('Similar name');
-  if (meta.categoryMatch) reasons.push('Same category');
-  if (meta.sameLocation) reasons.push('Same area');
-  if (meta.descSimilarity >= 0.22) reasons.push('Similar description');
-  // Matched on meaning (services/matchScorer) or on private details: say so without saying which.
-  if (!reasons.some((reason) => reason !== 'Same category')) reasons.push('Similar details');
-  return reasons.slice(0, 3);
-}
-
-// The match preview a listing card shows: the best candidate, why it matched, how many
-// candidates there are, and whether that candidate is the viewer's own report (so the
-// card can stay quiet for students the match does not concern).
-function matchPreview(item, matches, user) {
-  const match = matches[0];
-  if (!match) return null;
-  return {
-    id: match.id,
-    title: match.title,
-    location: match.location,
-    type: match.type,
-    count: matches.length,
-    reasons: matchReasons(item, match),
-    forViewer: Boolean(user && match.reportedBy && String(match.reportedBy) === String(user.id)),
-  };
-}
-
 function addMatchLink(item, other, matchedAt) {
   if (!Array.isArray(item.matches)) item.matches = [];
   if (item.matches.some((match) => String(match.itemId) === String(other.id))) return;
@@ -1752,7 +1720,9 @@ router.get('/', (req, res) => {
           photo: resolvePhotoUrl(item),
           canResolve: true,
           canRequestClaim,
-          potentialMatch: matchPreview(item, matches, user),
+          potentialMatch: match
+            ? { id: match.id, title: match.title, location: match.location, type: match.type }
+            : null,
           // Owner-only summary for the My Reports view.
           ownerSummary: {
             alertCount: notifications.length,
@@ -1769,7 +1739,6 @@ router.get('/', (req, res) => {
             Boolean(user && (user.role === 'admin' || String(item.reportedBy) === String(user.id))),
             canRequestClaim
           ),
-          potentialMatch: matchPreview(item, matches, user),
           viewerFlagged,
         };
   });

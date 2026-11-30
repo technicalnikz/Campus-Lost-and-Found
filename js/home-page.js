@@ -15,12 +15,12 @@ const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered', 'mine'];
 const PRIVATE_FEED_FILTERS = ['registered', 'mine'];
 const isPrivateFeedFilter = (filter = currentFilter) => PRIVATE_FEED_FILTERS.includes(filter);
 const FEED_SORTS = ['newest', 'oldest', 'title'];
-// Where cards show "Potential match": 'card' (a quiet row in the card saying what it
-// matched with and why), 'header' (badge beside the status) or 'footer' (bottom bar).
+// Where cards show "Potential match": 'media' (overlay in the bottom-left corner of the
+// photo / "No photo" area), 'header' (beside the type badge) or 'footer' (bottom bar).
 // Add ?matchChip=header or ?matchChip=footer to the URL to compare without changing this default.
-const MATCH_PLACEMENT = ['card', 'header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
+const MATCH_PLACEMENT = ['media', 'header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
   ? new URLSearchParams(location.search).get('matchChip')
-  : 'card';
+  : 'media';
 const FINDER_CONVERSATIONS_STORAGE_KEY = 'back2youFinderConversations';
 let accountUnreadNotificationCount = 0;
 let lastDisplayedUnreadNotificationCount = null;
@@ -928,34 +928,20 @@ function renderItemsGrid(items) {
       }[statusKey];
       const badgeHtml = `<span class="listing-status listing-status--${statusKey}" title="${escapeHtml(statusInfo.hint)}"><span class="item-badge badge-${pillTone} listing-status-pill">${typeWord}</span><span class="listing-status-helper">${helperText}</span></span>`;
 
-      // Potential Match. Only shown to people it concerns: the report's owner (and admins,
-      // who can resolve any report), or a student whose own report it matches. Everyone else
-      // would see "Potential match" on strangers' pairs they can do nothing about. My Reports
-      // has its own ✨ counter instead.
-      // Default ('card'): one quiet row in the card that says what it matched with and why;
-      // the 'header' / 'footer' variants keep the original badge - see MATCH_PLACEMENT.
+      // Potential Match: a small, quiet chip over the media's bottom-left corner (default);
+      // the header and bottom-bar variants keep the original shimmering badge - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
       let matchPillHtml = '';
-      let matchRowHtml = '';
-      const match = item.potentialMatch;
-      const matchConcernsViewer = Boolean(match && (item.canResolve || match.forViewer));
-      const showMatch = match && currentUser && matchConcernsViewer && !(currentFilter === 'mine' && item.ownerSummary);
+      let matchMediaHtml = '';
+      const showMatch = item.potentialMatch && currentUser && !(currentFilter === 'mine' && item.ownerSummary);
       if (showMatch) {
-        const matchArgs = actionArgs(item.id, match.id);
-        if (MATCH_PLACEMENT === 'card') {
-          const otherTitle = `<span class="listing-match-title">“${escapeHtml(match.title || 'Untitled')}”</span>`;
-          // Line 1: the other report (its title gets the room). Line 2: what kind of match, and why.
-          const kind = match.forViewer && !item.canResolve ? 'Matches your report' : 'Possible match';
-          const lead = `${otherTitle}<span class="listing-match-type">(${match.type === 'found' ? 'found' : 'lost'})</span>`;
-          const extra = Number(match.count) > 1 ? `<span class="listing-match-more">+${Number(match.count) - 1} more</span>` : '';
-          const reasons = Array.isArray(match.reasons) && match.reasons.length ? match.reasons : [];
-          const why = `<span class="listing-match-why"><span class="listing-match-kind">${kind}</span>${reasons.length ? ` · <span class="visually-hidden">why: </span>${reasons.map((reason, index) => escapeHtml(index ? reason.charAt(0).toLowerCase() + reason.slice(1) : reason)).join(', ')}` : ''}</span>`;
-          matchRowHtml = `<button type="button" class="listing-match-row" data-action="openMatchQrModal" data-args="${matchArgs}" title="${escapeHtml(`${match.forViewer && !item.canResolve ? 'Matches your report' : 'Possible match'}: ${match.title || 'Untitled'}${reasons.length ? ` (${reasons.join(', ').toLowerCase()})` : ''}. Open to compare both reports.`)}"><svg class="listing-match-row-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="listing-match-text"><span class="listing-match-lead">${lead}${extra}</span>${why}</span><svg class="listing-match-chevron" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>`;
-        } else {
-          const badge = `<button type="button" class="btn-match-qr potential-match-badge" title="View the potential match" data-action="openMatchQrModal" data-args="${matchArgs}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
-          if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
-          else matchBadgeHtml = badge;
+        // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
+        const badge = `<button type="button" class="btn-match-qr potential-match-badge" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+        if (MATCH_PLACEMENT === 'media') {
+          matchMediaHtml = `<button type="button" class="listing-match-chip" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="Potential match for ${escapeHtml(item.title)}: view it"><svg class="listing-match-chip-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="listing-match-chip-label">Potential match</span></button>`;
         }
+        else if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
+        else matchBadgeHtml = badge;
       }
 
       // Admins and the reporter can both remove a report, lost/found/claimed alike -
@@ -1021,6 +1007,7 @@ function renderItemsGrid(items) {
             <span class="item-photo-status-text">${photoUrl ? 'Loading photo...' : 'No photo'}</span>
           </div>
         </div>
+        ${matchMediaHtml}
       </div>
     `;
 
@@ -1040,7 +1027,6 @@ function renderItemsGrid(items) {
           <button type="button" class="listing-more" data-action="toggleItemDescription" data-args='["$el"]' aria-expanded="false" hidden>Show more</button>`
               : ''
           }
-          ${matchRowHtml}
           <ul class="listing-facts">
             <li title="${escapeHtml(item.location || '')}"><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
             <li><span class="listing-fact-icon" aria-hidden="true">🕐</span><span>${cardTimeHtml(item.createdAt || item.date, 'Reported')}</span></li>
