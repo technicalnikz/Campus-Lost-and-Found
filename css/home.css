@@ -1992,6 +1992,63 @@ button.my-report-count:focus-visible {
   margin: 0;
 }
 
+/* ── Potential match over the media (MATCH_PLACEMENT = 'media', the default) ──
+   Pinned to the bottom-left corner of the photo or "No photo" area. The badge is a
+   sibling of the photo frame, so clicking it never opens the photo viewer. The original
+   look stays (blue fill, glow, shimmer, sparkle); a light ring and a dark drop shadow
+   keep it readable on dark placeholders and on bright or busy photos. */
+:root #items .listing-card .listing-media {
+  position: relative;
+  overflow: hidden;
+}
+:root #items .listing-card .listing-media > .potential-match-badge {
+  position: absolute;
+  inset: auto auto 0.5rem 0.5rem;
+  z-index: 10;
+  width: auto;
+  max-width: calc(100% - 1rem);
+  margin: 0;
+  justify-content: flex-start;
+  border-color: rgba(255, 255, 255, 0.45);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.35));
+}
+/* Phones: the media is a small square thumbnail, so the badge shrinks to its sparkle in a
+   26px circle (the label stays for screen readers, the title shows on long-press/hover),
+   tucked into the corner well clear of the centred "No photo" icon. */
+@media (max-width: 599px) {
+  :root #items .listing-card .listing-media > .potential-match-badge {
+    inset: auto auto 0.25rem 0.25rem;
+    width: 1.375rem;
+    height: 1.375rem;
+    min-height: 0;
+    padding: 0;
+    gap: 0;
+    justify-content: center;
+  }
+  :root #items .listing-card .listing-media > .potential-match-badge .potential-match-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* With the badge in the corner, the placeholder keeps just its icon, lifted into the
+     top part of the thumbnail so the two never touch. */
+  :root #items .listing-card .listing-media:has(> .potential-match-badge) .item-photo-status-text {
+    display: none;
+  }
+  :root #items .listing-card .listing-media:has(> .potential-match-badge) .item-photo-status {
+    padding: 0.4rem 0 1.75rem;
+  }
+  :root #items .listing-card .listing-media:has(> .potential-match-badge) .listing-placeholder-icon {
+    width: 1.5rem;
+    height: 1.5rem;
+  }
+}
+
 .flag-reasons {
   display: grid;
   gap: 0.4rem;

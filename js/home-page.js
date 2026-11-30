@@ -15,12 +15,12 @@ const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered', 'mine'];
 const PRIVATE_FEED_FILTERS = ['registered', 'mine'];
 const isPrivateFeedFilter = (filter = currentFilter) => PRIVATE_FEED_FILTERS.includes(filter);
 const FEED_SORTS = ['newest', 'oldest', 'title'];
-// Where cards show "Potential match": 'header' (slim pill beside the type badge) or
-// 'footer' (the original button in the bottom bar). Add ?matchChip=footer or
-// ?matchChip=header to the URL to compare both without changing this default.
-const MATCH_PLACEMENT = ['header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
+// Where cards show "Potential match": 'media' (overlay in the bottom-left corner of the
+// photo / "No photo" area), 'header' (beside the type badge) or 'footer' (bottom bar).
+// Add ?matchChip=header or ?matchChip=footer to the URL to compare without changing this default.
+const MATCH_PLACEMENT = ['media', 'header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
   ? new URLSearchParams(location.search).get('matchChip')
-  : 'header';
+  : 'media';
 const FINDER_CONVERSATIONS_STORAGE_KEY = 'back2youFinderConversations';
 let accountUnreadNotificationCount = 0;
 let lastDisplayedUnreadNotificationCount = null;
@@ -922,15 +922,17 @@ function renderItemsGrid(items) {
         badgeHtml = '<span class="item-badge badge-found">Found</span>';
       }
 
-      // Potential Match: the original shimmering badge, in the card header (default) or in
-      // the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
+      // Potential Match: the original shimmering badge, over the media's bottom-left corner
+      // (default), in the header or in the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
       let matchPillHtml = '';
+      let matchMediaHtml = '';
       const showMatch = item.potentialMatch && currentUser && !(currentFilter === 'mine' && item.ownerSummary);
       if (showMatch) {
         // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
-        const badge = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
-        if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
+        const badge = `<button type="button" class="btn-match-qr potential-match-badge" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+        if (MATCH_PLACEMENT === 'media') matchMediaHtml = badge;
+        else if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
         else matchBadgeHtml = badge;
       }
 
@@ -998,6 +1000,7 @@ function renderItemsGrid(items) {
             <span class="item-photo-status-text">${photoUrl ? 'Loading photo...' : 'No photo'}</span>
           </div>
         </div>
+        ${matchMediaHtml}
       </div>
     `;
 
