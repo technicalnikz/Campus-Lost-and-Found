@@ -912,8 +912,8 @@ function renderItemsGrid(items) {
       `;
       }
 
-      // Status: one large badge (Found / Lost / Claimed) and a short helper text beside it,
-      // e.g. "Found  Unclaimed". The badge colour says found (green), lost (red) or
+      // Status: one large badge (FOUND / LOST / CLAIMED) and a short helper text beside it,
+      // e.g. "FOUND  Unclaimed — ready to claim". The badge colour says found (green), lost (red) or
       // claimed (blue); the helper never repeats the badge's word.
       const statusKey = listingStatus(item);
       const statusInfo = LISTING_STATUS[statusKey];
@@ -923,7 +923,7 @@ function renderItemsGrid(items) {
         returned: 'Returned to owner',
         hidden: 'Hidden from listings',
         archived: 'Archived',
-        waiting: 'Unclaimed',
+        waiting: 'Unclaimed — ready to claim',
         looking: 'Searching for item',
       }[statusKey];
       const badgeHtml = `<span class="listing-status listing-status--${statusKey}" title="${escapeHtml(statusInfo.hint)}"><span class="item-badge badge-${pillTone} listing-status-pill">${typeWord}</span><span class="listing-status-helper">${helperText}</span></span>`;
