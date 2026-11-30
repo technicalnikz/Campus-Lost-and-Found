@@ -141,6 +141,18 @@
   width: 100%;
   min-width: 0;
 }
+/* The pin icon sits inside the field's left edge (0.7rem inset + 1.9rem wide), so the text
+   always starts after it. More specific than the phone rule in responsive.css
+   (#report .input-field input { padding: … !important }), which put the text under the icon
+   on screens up to 440px wide. A long value or placeholder ends in "…" instead of clipping. */
+:root #report .location-input-wrap #itemLocation {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding-right: 0.75rem !important;
+  padding-left: 3.25rem !important;
+  text-overflow: ellipsis;
+}
 
 :root .location-suggestions {
   position: absolute;
