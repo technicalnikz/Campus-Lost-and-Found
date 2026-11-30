@@ -92,6 +92,13 @@ async function isConfigured() {
 // Sends a plain-text Messenger message to a PSID (Page-Scoped ID) obtained through the
 // account-linking webhook flow. Throws if Messenger isn't configured or Meta rejects the
 // call; callers treat this the same way they treat a failed email send (log and move on).
+//
+// Uses the ACCOUNT_UPDATE message tag rather than messaging_type RESPONSE: every alert this
+// app sends (a possible match, a QR scan, a meetup request, a claim update) is a
+// non-promotional update tied to the recipient's own account, which is exactly what that tag
+// covers - and unlike RESPONSE, Meta allows it any time, not only within 24 hours of the
+// user's last message to the Page. Without it, an alert sent a day after the user last
+// messaged the Page is rejected outright (OAuthException code 10, subcode 2018278).
 async function sendMessengerText(psid, text) {
   const token = await getActiveToken();
   if (!token) throw new Error('No Messenger Page is connected (connect one from the admin dashboard).');
@@ -104,7 +111,8 @@ async function sendMessengerText(psid, text) {
       body: JSON.stringify({
         recipient: { id: psid },
         message: { text },
-        messaging_type: 'RESPONSE',
+        messaging_type: 'MESSAGE_TAG',
+        tag: 'ACCOUNT_UPDATE',
       }),
     }
   );
