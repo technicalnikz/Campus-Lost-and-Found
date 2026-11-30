@@ -1405,12 +1405,11 @@ function relativeTimeLabel(date) {
   return `on ${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`;
 }
 
-// Short label for cards; the exact date and time stay available on hover.
+// Cards use the original timestamp format: "Reported: Nov 30, 2026 at 3:15 PM (2h ago)".
 function cardTimeHtml(value, verb) {
   const date = value ? new Date(value) : null;
-  if (!date || Number.isNaN(date.getTime())) return `${verb} recently`;
-  const exact = `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} at ${date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`;
-  return `${verb} <time datetime="${date.toISOString()}" title="${exact}">${relativeTimeLabel(date)}</time>`;
+  if (!date || Number.isNaN(date.getTime())) return `${verb}: Recently`;
+  return `${verb}: <time datetime="${date.toISOString()}">${formatTimestamp(value)}</time>`;
 }
 
 function updateItemsSummary(total, start = 0, end = 0) {
