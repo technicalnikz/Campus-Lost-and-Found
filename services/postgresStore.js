@@ -8,7 +8,6 @@ const collections = {
   items: { table: 'app_items' },
   claims: { table: 'app_claims' },
   blockedEmails: { table: 'app_blocked_emails' },
-  allowedEmails: { table: 'app_allowed_emails' },
   reviews: { table: 'app_reviews' },
 };
 const MESSENGER_CONFIG_TABLE = 'app_messenger_config';
@@ -160,7 +159,6 @@ async function createTables(connection) {
     'app_items',
     'app_claims',
     'app_blocked_emails',
-    'app_allowed_emails',
     'app_reviews',
     'app_migrations',
     'app_store_lock',
@@ -188,7 +186,7 @@ async function createTables(connection) {
     BEGIN
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
         REVOKE ALL ON TABLE public.app_users, public.app_items, public.app_claims,
-          public.app_blocked_emails, public.app_allowed_emails, public.app_reviews, public.app_migrations,
+          public.app_blocked_emails, public.app_reviews, public.app_migrations,
           public.app_store_lock, public.${MESSENGER_CONFIG_TABLE} FROM anon;
         IF to_regclass('public.app_sessions') IS NOT NULL THEN
           REVOKE ALL ON TABLE public.app_sessions FROM anon;
@@ -196,7 +194,7 @@ async function createTables(connection) {
       END IF;
       IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
         REVOKE ALL ON TABLE public.app_users, public.app_items, public.app_claims,
-          public.app_blocked_emails, public.app_allowed_emails, public.app_reviews, public.app_migrations,
+          public.app_blocked_emails, public.app_reviews, public.app_migrations,
           public.app_store_lock, public.${MESSENGER_CONFIG_TABLE} FROM authenticated;
         IF to_regclass('public.app_sessions') IS NOT NULL THEN
           REVOKE ALL ON TABLE public.app_sessions FROM authenticated;

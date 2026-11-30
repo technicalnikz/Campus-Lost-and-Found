@@ -771,55 +771,6 @@
               <h3>No blocked emails</h3>
               <p>Emails you block will show up here.</p>
             </div>
-
-            <div class="view-head" style="margin-top: 2rem">
-              <div>
-                <h1 style="font-size: 1.25rem">
-                  Allowed emails<span id="allowedEmailsCount" class="tab-count tab-count-active" hidden>0</span>
-                </h1>
-                <p id="allowlistStatus">
-                  Empty: every @my.cspc.edu.ph address may register and sign in. Add an email below to restrict access
-                  to only approved addresses (administrators can always sign in).
-                </p>
-              </div>
-            </div>
-            <div class="user-form-panel">
-              <form id="allowEmailForm" class="block-email-form">
-                <label for="allowEmailInput">Email to allow</label>
-                <div class="block-email-row">
-                  <input
-                    id="allowEmailInput"
-                    class="form-control"
-                    name="email"
-                    type="email"
-                    required
-                    placeholder="student@my.cspc.edu.ph"
-                    autocomplete="off"
-                  />
-                  <button class="btn btn-primary" type="submit">
-                    <svg class="ico"><use href="#i-shield" /></svg>Allow
-                  </button>
-                </div>
-              </form>
-            </div>
-            <div class="admin-table-card">
-              <div class="admin-table-wrap admin-table-scroll">
-                <table id="allowedEmailsTable">
-                  <thead>
-                    <tr>
-                      <th>Email</th>
-                      <th>Added on</th>
-                      <th>Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody id="allowedEmailsBody"></tbody>
-                </table>
-              </div>
-            </div>
-            <div id="allowedEmailsEmptyState" class="empty-state" hidden>
-              <h3>No allowed emails</h3>
-              <p>The app is open to every @my.cspc.edu.ph address.</p>
-            </div>
           </section>
 
           <!-- ── Students' belongings ── -->
