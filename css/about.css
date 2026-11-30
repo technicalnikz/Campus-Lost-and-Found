@@ -332,9 +332,6 @@
   gap: 0.75rem;
   margin-bottom: 0.9rem;
 }
-.about-step-head .about-card-icon {
-  margin-bottom: 0;
-}
 .about-step-num {
   padding: 0.3rem 0.65rem;
   border: 1px solid color-mix(in srgb, var(--blue-main) 35%, transparent);
@@ -455,19 +452,13 @@
 
   .about-step {
     display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr);
     align-items: center;
     column-gap: 0.75rem;
     row-gap: 0.6rem;
   }
   .about-step-head {
     display: contents;
-  }
-  .about-step-head .about-card-icon {
-    grid-column: 3;
-    grid-row: 1;
-    width: 2.25rem;
-    height: 2.25rem;
   }
   .about-step h3 {
     grid-column: 2;
