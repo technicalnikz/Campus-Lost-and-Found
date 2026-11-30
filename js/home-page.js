@@ -912,18 +912,20 @@ function renderItemsGrid(items) {
       `;
       }
 
-      const isClaimed = isItemClaimed(item);
-      let badgeHtml = '';
-      if (isClaimed) {
-        badgeHtml = '<span class="item-badge badge-claimed">Claimed</span>';
-      } else if (item.type === 'lost') {
-        badgeHtml = '<span class="item-badge badge-lost">Lost</span>';
-      } else {
-        badgeHtml = '<span class="item-badge badge-found">Found</span>';
-      }
+      // One status pill per card: the type and where the report stands, together
+      // ("Found · Waiting for owner", "Lost · Looking", "Returned"), so the footer no
+      // longer repeats it. The colour still says lost (red), found (green) or returned (blue).
+      const statusKey = listingStatus(item);
+      const statusInfo = LISTING_STATUS[statusKey];
+      const pillTone = statusKey === 'returned' ? 'claimed' : item.type === 'found' ? 'found' : 'lost';
+      const pillText =
+        statusKey === 'returned'
+          ? `<span class="listing-status-pill-type">${statusInfo.label}</span>`
+          : `<span class="listing-status-pill-type">${item.type === 'found' ? 'Found' : 'Lost'}</span><span class="listing-status-pill-sep" aria-hidden="true">·</span>${statusInfo.label}`;
+      const badgeHtml = `<span class="item-badge badge-${pillTone} listing-status-pill listing-status-pill--${statusKey}" title="${escapeHtml(statusInfo.hint)}">${pillText}<span class="visually-hidden">: ${escapeHtml(statusInfo.hint)}</span></span>`;
 
-      // Potential Match: the original shimmering badge, over the media's bottom-left corner
-      // (default), in the header or in the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
+      // Potential Match: a small, quiet chip over the media's bottom-left corner (default);
+      // the header and bottom-bar variants keep the original shimmering badge - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
       let matchPillHtml = '';
       let matchMediaHtml = '';
@@ -931,7 +933,9 @@ function renderItemsGrid(items) {
       if (showMatch) {
         // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
         const badge = `<button type="button" class="btn-match-qr potential-match-badge" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
-        if (MATCH_PLACEMENT === 'media') matchMediaHtml = badge;
+        if (MATCH_PLACEMENT === 'media') {
+          matchMediaHtml = `<button type="button" class="listing-match-chip" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="Potential match for ${escapeHtml(item.title)}: view it"><svg class="listing-match-chip-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="listing-match-chip-label">Potential match</span></button>`;
+        }
         else if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
         else matchBadgeHtml = badge;
       }
@@ -963,27 +967,26 @@ function renderItemsGrid(items) {
       const statusTrailingHtml = isMyReportsView
         ? myReportCountsHtml(item) + myReportMenuHtml(item)
         : flagBtnHtml || (removeInStatusRow ? delBtnHtml : '');
-      // Footer: the shared status row on every card. In My Reports it is the only line
-      // (counters and the "⋮" menu at its end). Elsewhere a compact action bar follows when
-      // there is something to do: only a bottom-placed Potential Match, with Remove beside it.
-      const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
+      // Footer: the reference code as plain text with a QR icon button on the left, and the
+      // card's action on the right (Report, Remove, or in My Reports the counters and "⋮" menu).
+      // The status now lives in the pill at the top, so it is not repeated here.
+      const qrIconSvg = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4"/></svg>';
+      const refFooterHtml = !item.refCode
+        ? ''
+        : `<span class="listing-ref-line"><span class="visually-hidden">Reference code: </span><span class="ref-code listing-ref-text">${escapeHtml(item.refCode)}</span>${
+            canShowItemQr(item)
+              ? `<button type="button" class="listing-qr-btn" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}">${qrIconSvg}</button>`
+              : ''
+          }</span>`;
+      const statusRowHtml = `<div class="listing-status-row">${refFooterHtml}${
+        statusTrailingHtml ? `<span class="listing-footer-actions">${statusTrailingHtml}</span>` : ''
+      }</div>`;
       const actionBarHtml = isMyReportsView
         ? ''
         : actionsHtml
           ? `<div class="card-actions listing-actions listing-action-bar">${actionsHtml}</div>`
           : '';
       const footerHtml = `<div class="listing-footer">${statusRowHtml}${actionBarHtml}</div>`;
-
-      // Reference code + QR: a line of the facts list (it is metadata, like location and
-      // time), so the header only holds the type badge and Potential Match.
-      const refHtml = !item.refCode
-        ? ''
-        : !canShowItemQr(item)
-          ? `<span class="ref-code listing-ref listing-ref-code" title="Reference code">${escapeHtml(item.refCode)}</span>`
-          : `<button type="button" class="ref-code listing-ref listing-ref-button" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}"><span class="listing-ref-code">${escapeHtml(item.refCode)}</span><span class="listing-ref-action" aria-hidden="true">QR</span></button>`;
-      const refFactHtml = refHtml
-        ? `<li class="listing-fact-ref"><span class="listing-fact-icon" aria-hidden="true">🏷️</span><span><span class="visually-hidden">Reference code: </span>${refHtml}</span></li>`
-        : '';
 
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl
@@ -1023,7 +1026,6 @@ function renderItemsGrid(items) {
           <ul class="listing-facts">
             <li title="${escapeHtml(item.location || '')}"><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
             <li><span class="listing-fact-icon" aria-hidden="true">🕐</span><span>${cardTimeHtml(item.createdAt || item.date, 'Reported')}</span></li>
-            ${refFactHtml}
             ${item.claimedAt ? `<li><span class="listing-fact-icon" aria-hidden="true">✅</span><span>${cardTimeHtml(item.claimedAt, 'Claimed')}</span></li>` : ''}
           </ul>
           ${footerHtml}

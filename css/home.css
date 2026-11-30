@@ -2035,15 +2035,15 @@ button.my-report-count:focus-visible {
     clip-path: inset(50%);
     white-space: nowrap;
   }
-  /* With the badge in the corner, the placeholder keeps just its icon, lifted into the
+  /* With a match badge or chip in the corner, the placeholder keeps just its icon, lifted into the
      top part of the thumbnail so the two never touch. */
-  :root #items .listing-card .listing-media:has(> .potential-match-badge) .item-photo-status-text {
+  :root #items .listing-card .listing-media:has(> .potential-match-badge, > .listing-match-chip) .item-photo-status-text {
     display: none;
   }
-  :root #items .listing-card .listing-media:has(> .potential-match-badge) .item-photo-status {
+  :root #items .listing-card .listing-media:has(> .potential-match-badge, > .listing-match-chip) .item-photo-status {
     padding: 0.4rem 0 1.75rem;
   }
-  :root #items .listing-card .listing-media:has(> .potential-match-badge) .listing-placeholder-icon {
+  :root #items .listing-card .listing-media:has(> .potential-match-badge, > .listing-match-chip) .listing-placeholder-icon {
     width: 1.5rem;
     height: 1.5rem;
   }
@@ -2134,5 +2134,213 @@ button.my-report-count:focus-visible {
   }
   .listing-status-row {
     min-height: 2rem;
+  }
+}
+
+/* ══ Calm card: one status pill, quiet extras ══════════════════════════════
+   Reading order: title → status pill → location and time → the rest.
+   - One coloured pill: type + status together ("Found · Waiting for owner").
+   - Category in sentence case and muted, so it no longer looks like a second badge.
+   - Potential Match: a small dark-glass chip with an amber sparkle over the media.
+   - Footer: the reference code as plain monospace text + a QR icon button, and a quiet
+     Report / Remove text button. No pills down there. */
+
+/* 1. The single status pill */
+:root #items .projects-grid .listing-card .listing-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  height: 1.375rem;
+  padding: 0 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  line-height: 1;
+  text-transform: none;
+}
+.listing-status-pill-type {
+  font-weight: 700;
+}
+.listing-status-pill-sep {
+  opacity: 0.55;
+}
+/* Hidden / archived (My Reports): outlined and muted, since nobody else sees them. */
+:root #items .projects-grid .listing-card .listing-status-pill--hidden,
+:root #items .projects-grid .listing-card .listing-status-pill--archived {
+  border: 1px solid var(--control-border, var(--border));
+  background: transparent;
+  color: var(--text-muted);
+}
+:root #items .listing-card .listing-topline {
+  min-height: 1.375rem;
+}
+
+/* 2. Category: quiet supporting text under the title */
+:root #items .projects-grid .listing-card p.listing-category {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* 3. Location and time: one step brighter than the description, no divider above */
+:root #items .listing-card .listing-facts {
+  padding-top: 0.35rem;
+  border-top: 0;
+  color: color-mix(in srgb, var(--text-main) 82%, transparent);
+}
+
+/* 4. Footer: plain reference code + QR icon | quiet action */
+:root #items .listing-card .listing-footer {
+  margin-top: 0.4rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid var(--card-border);
+}
+:root #items .listing-card .listing-status-row {
+  flex-wrap: wrap;
+  row-gap: 0.35rem;
+}
+.listing-ref-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 0;
+}
+:root #items .listing-card .listing-ref-text {
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.listing-qr-btn {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.listing-qr-btn svg {
+  width: 1rem;
+  height: 1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.listing-qr-btn:hover {
+  background: color-mix(in srgb, var(--blue-main) 12%, transparent);
+  color: var(--blue-main);
+}
+.listing-qr-btn:focus-visible {
+  outline: 2px solid var(--blue-main);
+  outline-offset: 2px;
+}
+.listing-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+:root #items .listing-card .listing-footer-actions .my-report-counts {
+  margin-left: 0;
+}
+/* Report / Remove: text buttons that only show a fill on hover. */
+:root #items .listing-card .listing-status-row .listing-flag-btn,
+:root #items .listing-card .listing-status-row .btn-del {
+  margin-left: 0;
+  padding: 0.1rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+:root #items .listing-card .listing-status-row .listing-flag-btn:not(:disabled):hover {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text-main) 8%, transparent);
+  color: var(--text-main);
+}
+:root #items .listing-card .listing-status-row .btn-del:hover {
+  border-color: transparent;
+  background: var(--badge-lost-bg, rgba(239, 68, 68, 0.12));
+  color: var(--badge-lost-fg, #f87171);
+}
+
+/* 5. Potential Match: small dark-glass chip, bottom-left of the photo / "No photo" area.
+   Dark glass + a thin amber ring reads on bright photos and on dark placeholders. */
+:root #items .listing-card .listing-media > .listing-match-chip {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: calc(100% - 1rem);
+  height: 1.375rem;
+  padding: 0 0.55rem;
+  border: 1px solid rgba(252, 211, 77, 0.35);
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.7);
+  color: #fde68a;
+  font: inherit;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+:root #items .listing-card .listing-media > .listing-match-chip:hover {
+  border-color: rgba(252, 211, 77, 0.6);
+  background: rgba(2, 6, 23, 0.85);
+  color: #fef3c7;
+}
+:root #items .listing-card .listing-media > .listing-match-chip:focus-visible {
+  outline: 2px solid #fcd34d;
+  outline-offset: 2px;
+}
+.listing-match-chip-icon {
+  flex: none;
+  width: 0.8125rem;
+  height: 0.8125rem;
+  fill: currentColor;
+}
+
+@media (max-width: 599px) {
+  /* Thumb-friendly QR button; the chip shrinks to its sparkle on the 72px thumbnail. */
+  .listing-qr-btn {
+    width: 2rem;
+    height: 2rem;
+  }
+  :root #items .listing-card .listing-media > .listing-match-chip {
+    bottom: 0.25rem;
+    left: 0.25rem;
+    width: 1.375rem;
+    padding: 0;
+    justify-content: center;
+  }
+  :root #items .listing-card .listing-match-chip-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 }
