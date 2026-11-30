@@ -912,17 +912,21 @@ function renderItemsGrid(items) {
       `;
       }
 
-      // One status pill per card: the type and where the report stands, together
-      // ("Found · Waiting for owner", "Lost · Looking", "Returned"), so the footer no
-      // longer repeats it. The colour still says lost (red), found (green) or returned (blue).
+      // Status: one large badge (Found / Lost / Claimed) and a short helper text beside it,
+      // e.g. "Found  Unclaimed". The badge colour says found (green), lost (red) or
+      // claimed (blue); the helper never repeats the badge's word.
       const statusKey = listingStatus(item);
       const statusInfo = LISTING_STATUS[statusKey];
+      const typeWord = statusKey === 'returned' ? 'Claimed' : item.type === 'found' ? 'Found' : 'Lost';
       const pillTone = statusKey === 'returned' ? 'claimed' : item.type === 'found' ? 'found' : 'lost';
-      const pillText =
-        statusKey === 'returned'
-          ? `<span class="listing-status-pill-type">${statusInfo.label}</span>`
-          : `<span class="listing-status-pill-type">${item.type === 'found' ? 'Found' : 'Lost'}</span><span class="listing-status-pill-sep" aria-hidden="true">·</span>${statusInfo.label}`;
-      const badgeHtml = `<span class="item-badge badge-${pillTone} listing-status-pill listing-status-pill--${statusKey}" title="${escapeHtml(statusInfo.hint)}">${pillText}<span class="visually-hidden">: ${escapeHtml(statusInfo.hint)}</span></span>`;
+      const helperText = {
+        returned: 'Returned to owner',
+        hidden: 'Hidden from listings',
+        archived: 'Archived',
+        waiting: 'Unclaimed',
+        looking: 'Searching for item',
+      }[statusKey];
+      const badgeHtml = `<span class="listing-status listing-status--${statusKey}" title="${escapeHtml(statusInfo.hint)}"><span class="item-badge badge-${pillTone} listing-status-pill">${typeWord}</span><span class="listing-status-helper">${helperText}</span></span>`;
 
       // Potential Match: a small, quiet chip over the media's bottom-left corner (default);
       // the header and bottom-bar variants keep the original shimmering badge - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.

@@ -2139,42 +2139,50 @@ button.my-report-count:focus-visible {
 
 /* ══ Calm card: one status pill, quiet extras ══════════════════════════════
    Reading order: title → status pill → location and time → the rest.
-   - One coloured pill: type + status together ("Found · Waiting for owner").
+   - One large status badge (Found / Lost / Claimed) + short helper text ("Unclaimed").
    - Category in sentence case and muted, so it no longer looks like a second badge.
-   - Potential Match: a small dark-glass chip with an amber sparkle over the media.
+   - Potential Match: a small, quiet dark-glass chip with an amber sparkle over the media.
    - Footer: the reference code as plain monospace text + a QR icon button, and a quiet
      Report / Remove text button. No pills down there. */
 
-/* 1. The single status pill */
-:root #items .projects-grid .listing-card .listing-status-pill {
+/* 1. Status: a large, solid-tinted badge (Found / Lost / Claimed) + short helper text */
+.listing-status {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
-  max-width: 100%;
-  height: 1.375rem;
-  padding: 0 0.6rem;
+  gap: 0.55rem;
+  min-width: 0;
+}
+:root #items .projects-grid .listing-card .listing-status-pill {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 1.75rem;
+  padding: 0 0.8rem;
   border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 500;
-  letter-spacing: 0;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
   line-height: 1;
   text-transform: none;
 }
-.listing-status-pill-type {
-  font-weight: 700;
-}
-.listing-status-pill-sep {
-  opacity: 0.55;
+.listing-status-helper {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* Hidden / archived (My Reports): outlined and muted, since nobody else sees them. */
-:root #items .projects-grid .listing-card .listing-status-pill--hidden,
-:root #items .projects-grid .listing-card .listing-status-pill--archived {
+:root #items .projects-grid .listing-card .listing-status--hidden .listing-status-pill,
+:root #items .projects-grid .listing-card .listing-status--archived .listing-status-pill {
   border: 1px solid var(--control-border, var(--border));
   background: transparent;
   color: var(--text-muted);
 }
 :root #items .listing-card .listing-topline {
-  min-height: 1.375rem;
+  min-height: 1.75rem;
 }
 
 /* 2. Category: quiet supporting text under the title */
@@ -2291,13 +2299,13 @@ button.my-report-count:focus-visible {
   max-width: calc(100% - 1rem);
   height: 1.375rem;
   padding: 0 0.55rem;
-  border: 1px solid rgba(252, 211, 77, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 999px;
-  background: rgba(2, 6, 23, 0.7);
+  background: rgba(2, 6, 23, 0.62);
   color: #fde68a;
   font: inherit;
   font-size: 0.6875rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
