@@ -1017,7 +1017,7 @@ function renderItemsGrid(items) {
             ${matchPillHtml ? `<span class="listing-topline-tags">${badgeHtml}${matchPillHtml}</span>` : badgeHtml}
           </div>
           <h3 class="listing-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
-          <p class="listing-category">${escapeHtml(item.category || 'Uncategorized')}</p>
+          <p class="listing-category"><span class="listing-category-chip"><span class="visually-hidden">Category: </span>${categoryIconHtml(item.category, 'listing-category-icon')}<span class="listing-category-name">${escapeHtml(item.category || 'Uncategorized')}</span></span></p>
           ${
             item.desc
               ? `
