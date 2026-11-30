@@ -93,12 +93,14 @@ async function isConfigured() {
 // account-linking webhook flow. Throws if Messenger isn't configured or Meta rejects the
 // call; callers treat this the same way they treat a failed email send (log and move on).
 //
-// Uses the ACCOUNT_UPDATE message tag rather than messaging_type RESPONSE: every alert this
-// app sends (a possible match, a QR scan, a meetup request, a claim update) is a
-// non-promotional update tied to the recipient's own account, which is exactly what that tag
-// covers - and unlike RESPONSE, Meta allows it any time, not only within 24 hours of the
-// user's last message to the Page. Without it, an alert sent a day after the user last
-// messaged the Page is rejected outright (OAuthException code 10, subcode 2018278).
+// Plain messaging_type RESPONSE only delivers within 24 hours of the recipient's last message
+// to the Page (OAuthException code 10, subcode 2018278 otherwise). The status message tags
+// that used to lift that window (ACCOUNT_UPDATE and friends) were retired by Meta on
+// 2026-04-27 - using one now fails with code 100 instead. Their replacement is a pre-approved
+// "utility message template" system (closer to WhatsApp templates, gated behind the
+// pages_utility_messaging permission), which is a real project of its own, not a drop-in swap.
+// Until that's built, alerts are only guaranteed to land within 24h of the recipient's last
+// message to the Page.
 async function sendMessengerText(psid, text) {
   const token = await getActiveToken();
   if (!token) throw new Error('No Messenger Page is connected (connect one from the admin dashboard).');
@@ -111,8 +113,7 @@ async function sendMessengerText(psid, text) {
       body: JSON.stringify({
         recipient: { id: psid },
         message: { text },
-        messaging_type: 'MESSAGE_TAG',
-        tag: 'ACCOUNT_UPDATE',
+        messaging_type: 'RESPONSE',
       }),
     }
   );
