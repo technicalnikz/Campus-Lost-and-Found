@@ -970,6 +970,19 @@ function setupGlobalKeyboardShortcuts() {
     if (event.key === '[' && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && !typing) {
       event.preventDefault();
       document.getElementById('sidebarCollapse').click();
+      return;
+    }
+
+    if (
+      event.key.toLowerCase() === 'n' &&
+      !event.shiftKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !typing
+    ) {
+      event.preventDefault();
+      document.getElementById('adminBell').click();
     }
   });
 }
