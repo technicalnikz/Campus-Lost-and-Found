@@ -85,6 +85,26 @@
   font-size: 1rem;
   line-height: 1.7;
 }
+
+.about-video-wrap {
+  max-width: 900px;
+  margin: 0 auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--card-bg);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+}
+.about-video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #000;
+}
+[data-theme='light'] .about-video-wrap {
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.05);
+}
+
 .about-card-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
