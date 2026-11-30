@@ -2217,13 +2217,16 @@ button.my-report-count:focus-visible {
 :root #items .projects-grid .listing-card p.listing-category {
   display: flex;
   min-width: 0;
-  margin: 0.25rem 0 0.35rem;
+  margin: -0.1rem 0 0.35rem;
   color: var(--blue-light);
   font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.025em;
   line-height: 1.35;
   text-transform: none;
+}
+:root #items .projects-grid .listing-card p.listing-category + p.listing-desc {
+  margin-top: -0.45rem;
 }
 .listing-category-name {
   min-width: 0;
