@@ -508,3 +508,60 @@
     margin: 0 0.4rem 0 0;
   }
 }
+
+/* ── Same container as the Home page ──────────────────────────────────────
+   Home sizes its panels with --home-content-width (polish.css): 900px below
+   1100px, 1100px from 1100px, and the window minus 2rem each side (up to
+   1760px) from 1440px, with 0.5rem side margins on small screens. The About
+   page uses the same values so both pages line up edge for edge. */
+:root .about-page .about-hero,
+:root .about-page .about-content {
+  width: calc(100% - 1rem);
+  max-width: 900px;
+  margin-inline: auto;
+}
+@media (min-width: 1100px) {
+  :root .about-page .about-hero,
+  :root .about-page .about-content {
+    max-width: var(--home-content-width);
+  }
+}
+@media (min-width: 1440px) {
+  body.about-page {
+    --home-content-width: min(calc(100vw - 4rem), 1760px);
+  }
+  /* Navbar and footer content edges follow the sections, as on Home. */
+  body.about-page .navbar-container,
+  :root body.about-page .site-footer .footer-container {
+    max-width: calc(var(--home-content-width) + 2.5rem);
+  }
+  /* With the extra width the four account tools fit in one row. */
+  .account-benefits--quad {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .account-benefits--quad .benefit-row {
+    flex-direction: column;
+    gap: 0.85rem;
+  }
+}
+
+/* Same panel rhythm as Home: equal gaps between panels and the same inner padding. */
+:root .about-page .about-hero {
+  margin-top: clamp(0.75rem, 2vw, 1.25rem);
+  margin-bottom: 0;
+}
+:root .about-page .about-section {
+  margin-block: clamp(0.75rem, 2vw, 1.25rem);
+  padding: clamp(1.1rem, 3.5vw, 2.25rem);
+}
+:root .about-page .about-cta {
+  margin-top: clamp(0.75rem, 2vw, 1.25rem);
+  padding: clamp(1.1rem, 3vw, 1.75rem) clamp(1.1rem, 3.5vw, 2.25rem);
+}
+/* Very wide screens: text and video share the row equally so the video
+   panel doesn't grow taller than the content beside it. */
+@media (min-width: 1440px) {
+  .about-video-section {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}
