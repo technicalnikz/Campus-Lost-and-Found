@@ -3325,101 +3325,138 @@ router.post('/:id/flags', requireAuth, async (req, res) => {
 // saving, matching re-runs on the new details: newly matched lost-item owners get the
 // usual possible-match alert; pairs that were already alerted are not alerted again.
 // Accepts multipart (with an optional "photo" file, or removePhoto=true) or JSON.
-router.patch('/:id', requireAuth, upload.single('photo'), async (req, res) => {
+// Runs before the edit's transaction: checks and stores a newly picked photo. None of
+// this needs the database, so the slow parts (the client's upload, the image check, the
+// storage upload) never hold the app-wide store lock that every other request waits on.
+// If the request then fails for any reason (validation, ownership, a failed save), the
+// stored photo is removed again so it is not left orphaned.
+async function prepareReportPhoto(req, res, next) {
+  if (!req.file) return next();
+  if (!isValidImage(req.file)) {
+    return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
+  }
+  if (isRateLimited(reportEditAttempts, `account:${req.session.user.id}`, ACCOUNT_REPORT_EDIT_LIMIT)) {
+    return res.status(429).json({ success: false, message: 'Too many edits in the last hour. Please try again later.' });
+  }
   try {
-    const items = getItems();
-    const item = items.find((entry) => String(entry.id) === String(req.params.id));
-    if (!item || !['lost', 'found'].includes(item.type)) {
-      return res.status(404).json({ success: false, message: 'Report not found.' });
+    const moderation = await imageModeration.moderateImage(req.file);
+    if (!moderation.allowed) {
+      return res.status(422).json({
+        success: false,
+        message: `This photo could not be used${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
+      });
     }
-    if (String(item.reportedBy) !== String(req.session.user.id)) {
-      return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
-    }
-    if (isItemClaimed(item)) {
-      return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
-    }
-
-    const body = req.body || {};
-    const title = sanitizeString(body.title);
-    const category = sanitizeString(body.category);
-    const location = sanitizeString(body.location);
-    const desc = sanitizeString(body.desc);
-    const locationDetails = sanitizeString(body.locationDetails || '');
-    const verification = sanitizeString(body.verification || '');
-    const removePhoto = String(body.removePhoto || '') === 'true';
-    const errors = [];
-    if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
-    if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
-    if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
-    if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
-    if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
-    if (errors.length) {
-      return res.status(400).json({ success: false, message: errors[0], errors });
-    }
-    if (req.file && !isValidImage(req.file)) {
-      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
-    }
-
-    const limitKey = `account:${req.session.user.id}`;
-    if (isRateLimited(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT)) {
-      return res.status(429).json({ success: false, message: 'Too many edits in the last hour. Please try again later.' });
-    }
-
-    if (req.file) {
-      const moderation = await imageModeration.moderateImage(req.file);
-      if (!moderation.allowed) {
-        return res.status(422).json({
-          success: false,
-          message: `This photo could not be used${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
-        });
-      }
-    }
-
-    const next = { title, category, location, desc, locationDetails, verification };
-    const changed = Object.keys(next).filter((field) => (item[field] || '') !== next[field]);
-    const previousPhoto = item.photo || '';
-    let photoChanged = false;
-    if (req.file) {
-      item.photo = await saveUploadedImage(req.file);
-      photoChanged = true;
-    } else if (removePhoto && previousPhoto) {
-      item.photo = '';
-      photoChanged = true;
-    }
-    if (photoChanged) changed.push('photo');
-
-    if (!changed.length) {
-      return res.json({ success: true, message: 'No changes to save.', item: withoutFlagIdentities(item), newMatchCount: 0 });
-    }
-
-    Object.assign(item, next);
-    item.updatedAt = new Date().toISOString();
-    addItemActivity(item, req, 'Report edited', `Updated: ${changed.join(', ')}`);
-    const { matches, alerts } = linkAndQueueMatchAlerts(item, items);
-    saveItems(items);
-    recordAttempt(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT);
-    await postgresStore.commitRequest();
-    if (photoChanged && previousPhoto && previousPhoto !== item.photo) {
-      await deleteStoredItemPhoto(previousPhoto).catch((error) =>
-        console.error('Old report photo could not be removed:', error.message)
+    req.uploadedPhoto = await saveUploadedImage(req.file);
+  } catch (error) {
+    console.error('Report photo could not be stored:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not upload the photo. Please try again.' });
+  }
+  res.once('finish', () => {
+    if (res.statusCode >= 400) {
+      deleteStoredItemPhoto(req.uploadedPhoto).catch((error) =>
+        console.error('Unused report photo could not be removed:', error.message)
       );
     }
-    await deliverMatchAlerts(alerts);
+  });
+  next();
+}
 
-    const match = matches[0] || null;
-    res.json({
-      success: true,
-      message: 'Report updated.',
-      item: { ...withoutFlagIdentities(item), photo: resolvePhotoUrl(item) },
-      matchCount: matches.length,
-      newMatchCount: alerts.length,
-      potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
-    });
-  } catch (error) {
-    console.error('Report edit failed:', error.message);
-    res.status(500).json({ success: false, message: 'Could not save your changes. Please try again.' });
+router.patch(
+  '/:id',
+  requireAuth,
+  upload.single('photo'),
+  prepareReportPhoto,
+  postgresStore.requestMiddleware(),
+  async (req, res) => {
+    try {
+      const items = getItems();
+      const item = items.find((entry) => String(entry.id) === String(req.params.id));
+      if (!item || !['lost', 'found'].includes(item.type)) {
+        return res.status(404).json({ success: false, message: 'Report not found.' });
+      }
+      if (String(item.reportedBy) !== String(req.session.user.id)) {
+        return res.status(403).json({ success: false, message: 'Only the person who posted this report can edit it.' });
+      }
+      if (isItemClaimed(item)) {
+        return res.status(409).json({ success: false, message: 'Reopen this report before editing it.' });
+      }
+
+      const body = req.body || {};
+      const title = sanitizeString(body.title);
+      const category = sanitizeString(body.category);
+      const location = sanitizeString(body.location);
+      const desc = sanitizeString(body.desc);
+      const locationDetails = sanitizeString(body.locationDetails || '');
+      const verification = sanitizeString(body.verification || '');
+      const removePhoto = String(body.removePhoto || '') === 'true';
+      const errors = [];
+      if (!title || title.length < 3 || title.length > 100) errors.push('Item name must be between 3 and 100 characters.');
+      if (!ALLOWED_CATEGORIES.includes(category)) errors.push('Please select a valid item category from the list.');
+      if (!location || location.length < 3 || location.length > 150) errors.push('Location must be 3-150 characters.');
+      if (!desc || desc.length < 5 || desc.length > 500) errors.push('Description must be between 5 and 500 characters.');
+      if (locationDetails.length > 150 || verification.length > 250) errors.push('Additional report details are too long.');
+      if (errors.length) {
+        return res.status(400).json({ success: false, message: errors[0], errors });
+      }
+
+      const limitKey = `account:${req.session.user.id}`;
+      if (isRateLimited(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT)) {
+        return res.status(429).json({ success: false, message: 'Too many edits in the last hour. Please try again later.' });
+      }
+
+      const next = { title, category, location, desc, locationDetails, verification };
+      const changed = Object.keys(next).filter((field) => (item[field] || '') !== next[field]);
+      const previousPhoto = item.photo || '';
+      let photoChanged = false;
+      if (req.uploadedPhoto) {
+        item.photo = req.uploadedPhoto;
+        photoChanged = true;
+      } else if (removePhoto && previousPhoto) {
+        item.photo = '';
+        photoChanged = true;
+      }
+      if (photoChanged) changed.push('photo');
+
+      if (!changed.length) {
+        return res.json({ success: true, message: 'No changes to save.', item: withoutFlagIdentities(item), newMatchCount: 0 });
+      }
+
+      Object.assign(item, next);
+      item.updatedAt = new Date().toISOString();
+      addItemActivity(item, req, 'Report edited', `Updated: ${changed.join(', ')}`);
+      // Re-matching happens inside the same save: the new links and in-app alerts are
+      // committed together with the edit, or not at all.
+      const { matches, alerts } = linkAndQueueMatchAlerts(item, items);
+      saveItems(items);
+      recordAttempt(reportEditAttempts, limitKey, ACCOUNT_REPORT_EDIT_LIMIT);
+      await postgresStore.commitRequest();
+
+      const match = matches[0] || null;
+      res.json({
+        success: true,
+        message: 'Report updated.',
+        item: { ...withoutFlagIdentities(item), photo: resolvePhotoUrl(item) },
+        matchCount: matches.length,
+        newMatchCount: alerts.length,
+        potentialMatch: match ? { id: match.id, title: match.title, location: match.location, type: match.type } : null,
+      });
+
+      // After the response (the edit is already saved): tidy up the replaced photo and
+      // send the possible-match emails. Neither can undo or delay the saved edit.
+      if (photoChanged && previousPhoto && previousPhoto !== item.photo) {
+        deleteStoredItemPhoto(previousPhoto).catch((error) =>
+          console.error('Old report photo could not be removed:', error.message)
+        );
+      }
+      deliverMatchAlerts(alerts).catch((error) => console.error('Possible-match alerts could not be sent:', error.message));
+    } catch (error) {
+      console.error('Report edit failed:', error.message);
+      if (!res.headersSent) {
+        res.status(500).json({ success: false, message: 'Could not save your changes. Please try again.' });
+      }
+    }
   }
-});
+);
 
 // PATCH /api/items/:id/registered - Update a student's registered belonging.
 router.patch('/:id/registered', requireAuth, (req, res) => {

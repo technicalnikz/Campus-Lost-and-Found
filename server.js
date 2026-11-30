@@ -32,40 +32,57 @@ function assetFile(urlPath) {
   return match ? path.join(__dirname, match[1], match[2]) : null;
 }
 
-// Files only change on deploy (which restarts the app) in production; during
-// development, re-read them on every request so edits show up immediately.
-const cacheAssetInfo = () => process.env.NODE_ENV === 'production';
+// Page HTML and asset hashes are cached, keyed by each file's modification time and
+// size. A cheap stat per request keeps them right even when a deploy updates files
+// without restarting the app: before, production kept serving the HTML it had built
+// at startup (e.g. a page without a newly added button) next to newer scripts.
+function fileSignature(file) {
+  try {
+    const stat = fs.statSync(file);
+    return `${stat.mtimeMs}:${stat.size}`;
+  } catch {
+    return null;
+  }
+}
 
 const assetVersions = new Map();
 function assetVersion(urlPath) {
-  if (!cacheAssetInfo() || !assetVersions.has(urlPath)) {
-    const file = assetFile(urlPath);
+  const file = assetFile(urlPath);
+  const signature = file ? fileSignature(file) : null;
+  const cached = assetVersions.get(urlPath);
+  if (!cached || cached.signature !== signature) {
     let version = null;
     try {
       version = crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex').slice(0, 10);
     } catch {
       // Unknown or missing asset: leave its URL unversioned.
     }
-    assetVersions.set(urlPath, version);
+    assetVersions.set(urlPath, { signature, version });
   }
-  return assetVersions.get(urlPath);
+  return assetVersions.get(urlPath).version;
 }
 
 // Stamp every CSS/JS link with a hash of its contents so browsers fetch new files
 // after each deploy without anyone editing ?v= tags by hand.
+const ASSET_LINK = /(src|href)="(\/(?:css|js|vendor)\/[\w.-]+|\/icons\.js)(?:\?v=[^"]*)?"/g;
 const pageCache = new Map();
 function sendPage(res, file) {
-  if (!cacheAssetInfo() || !pageCache.has(file)) {
-    const html = fs
-      .readFileSync(file, 'utf8')
-      .replace(/(src|href)="(\/(?:css|js|vendor)\/[\w.-]+|\/icons\.js)(?:\?v=[^"]*)?"/g, (whole, attr, urlPath) => {
-        const version = assetVersion(urlPath);
-        return version ? `${attr}="${urlPath}?v=${version}"` : whole;
-      });
-    pageCache.set(file, html);
+  const cached = pageCache.get(file);
+  const fresh =
+    cached &&
+    cached.signature === fileSignature(file) &&
+    cached.assets.every(([urlPath, version]) => assetVersion(urlPath) === version);
+  if (!fresh) {
+    const assets = [];
+    const html = fs.readFileSync(file, 'utf8').replace(ASSET_LINK, (whole, attr, urlPath) => {
+      const version = assetVersion(urlPath);
+      assets.push([urlPath, version]);
+      return version ? `${attr}="${urlPath}?v=${version}"` : whole;
+    });
+    pageCache.set(file, { signature: fileSignature(file), assets, html });
   }
   res.set('Cache-Control', 'no-cache');
-  res.type('html').send(pageCache.get(file));
+  res.type('html').send(pageCache.get(file).html);
 }
 
 // Versioned asset URLs never change content, so they can be cached for a year.
@@ -169,9 +186,22 @@ function createApp() {
   // authRoutes' own isEmailAllowed() checks, with a clearer message there); browsing
   // the public site and its Items dashboard stays open to anonymous visitors.
 
-  const databaseRequest = postgresStore.requestMiddleware();
+  // API responses are per-user and change on every write: never let a browser or the
+  // host's edge cache keep one (a cached "My Reports" list would make a saved edit look
+  // lost). Routes that serve immutable files (report photos) set their own header.
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' && ['/items', '/items/'].includes(req.path)) return next();
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  // Upload routes open their transaction (which takes the app-wide store lock) inside the
+  // route, after the photo has fully arrived, so a slow phone upload never blocks everyone.
+  const databaseRequest = postgresStore.requestMiddleware();
+  const opensOwnTransaction = (req) =>
+    (req.method === 'POST' && ['/items', '/items/'].includes(req.path)) ||
+    (req.method === 'PATCH' && /^\/items\/[^/]+\/?$/.test(req.path));
+  app.use('/api', (req, res, next) => {
+    if (opensOwnTransaction(req)) return next();
     databaseRequest(req, res, next);
   });
   // A session whose email was blocked after it signed in starts over as a signed-out

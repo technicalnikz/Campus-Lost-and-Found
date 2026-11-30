@@ -315,27 +315,41 @@
   -webkit-text-fill-color: currentColor;
   cursor: pointer;
   text-align: left;
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
-  text-underline-offset: 0.15em;
+  text-decoration: none;
   transition:
     background-color 140ms ease,
     border-color 140ms ease;
 }
+/* No underline anywhere in the pill: the border, tint, hover fill and "QR" chip already
+   show it is clickable. Set on the parts too, so no rule on the pill can bring it back. */
 :root .listing-card .listing-ref-code {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-decoration: none;
 }
 :root .listing-card .listing-ref-action {
   flex: none;
-  border-left: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-  padding-left: 0.35rem;
+  display: inline-flex;
+  align-items: center;
+  height: 1.05rem;
+  padding: 0 0.3rem;
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--blue-main) 16%, transparent);
   font-family: var(--font-brand);
-  font-size: 0.65rem;
+  font-size: 0.6875rem;
   font-weight: 800;
   letter-spacing: 0.04em;
+  line-height: 1;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+/* Hover: the chip fills, so it is clear the whole pill opens the QR sticker. */
+:root .listing-card .listing-ref-button:hover .listing-ref-action {
+  background: var(--blue-main);
+  color: #fff;
+  -webkit-text-fill-color: #fff;
 }
 :root .listing-card .listing-ref-button:hover {
   border-color: var(--blue-main);

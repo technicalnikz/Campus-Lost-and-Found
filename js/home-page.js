@@ -15,6 +15,12 @@ const FEED_FILTERS = ['all', 'lost', 'found', 'claimed', 'registered', 'mine'];
 const PRIVATE_FEED_FILTERS = ['registered', 'mine'];
 const isPrivateFeedFilter = (filter = currentFilter) => PRIVATE_FEED_FILTERS.includes(filter);
 const FEED_SORTS = ['newest', 'oldest', 'title'];
+// Where cards show "Potential match": 'header' (slim pill beside the type badge) or
+// 'footer' (the original button in the bottom bar). Add ?matchChip=footer or
+// ?matchChip=header to the URL to compare both without changing this default.
+const MATCH_PLACEMENT = ['header', 'footer'].includes(new URLSearchParams(location.search).get('matchChip'))
+  ? new URLSearchParams(location.search).get('matchChip')
+  : 'header';
 const FINDER_CONVERSATIONS_STORAGE_KEY = 'back2youFinderConversations';
 let accountUnreadNotificationCount = 0;
 let lastDisplayedUnreadNotificationCount = null;
@@ -655,10 +661,12 @@ function startReport(type) {
   document.getElementById('itemForm').scrollIntoView({ behavior: 'smooth' });
 }
 
+// While a request is in flight: dim the cards already on screen (CSS delays the dim by
+// 80ms, so fast responses never flicker) or, with nothing to keep, show skeleton cards.
 function showItemsLoading(grid) {
   grid.setAttribute('aria-busy', 'true');
-  if (grid.querySelector('.project-card')) {
-    grid.classList.remove('is-loading');
+  if (grid.querySelector('.project-card:not(.skeleton-card)')) {
+    grid.classList.add('is-loading');
     return;
   }
   grid.innerHTML =
@@ -716,11 +724,31 @@ window.openItemDetails = function openItemDetails(id) {
   fetchAndRenderItems();
 };
 
+// Results per query (filter + location + search), so switching back to a tab shows its
+// list instantly while a fresh copy loads. Only tab switches read it ({ fromCache: true });
+// every other refresh (search, sign-in/out, edit, delete, flag...) clears it first, so a
+// cached list never outlives a change.
+const feedCache = new Map();
+
+function showItems(items) {
+  loadedItems = sortItems(items);
+  if (pendingStartPage) {
+    currentPage = pendingStartPage;
+    pendingStartPage = null;
+  }
+  renderItemsGrid(loadedItems);
+  syncFeedUrl();
+  if (pendingScrollItemId) {
+    scrollToAndHighlightItem(pendingScrollItemId);
+    pendingScrollItemId = null;
+  }
+}
+
 async function fetchAndRenderItems(options = {}) {
   const requestId = ++itemsRequestId;
   if (!options.keepPage) currentPage = 1;
+  if (!options.fromCache) feedCache.clear();
   const grid = document.getElementById('itemsGrid');
-  showItemsLoading(grid);
   const search = document.getElementById('searchInput').value.trim();
   const params = new URLSearchParams();
 
@@ -736,8 +764,18 @@ async function fetchAndRenderItems(options = {}) {
   if (currentLocationFilter) params.append('location', currentLocationFilter);
   if (search) params.append('search', search);
 
+  const cacheKey = params.toString();
+  const cached = options.fromCache ? feedCache.get(cacheKey) : null;
+  // Cached: show it now and refresh quietly. Otherwise: dim the old cards or show skeletons.
+  if (cached) {
+    grid.classList.remove('is-loading'); // an earlier, slower request may have dimmed it
+    showItems(cached.items);
+  } else {
+    showItemsLoading(grid);
+  }
+
   try {
-    const res = await fetch(`/api/items?${params.toString()}`);
+    const res = await fetch(`/api/items?${cacheKey}`);
     // A newer search or filter change has started; its result wins.
     if (requestId !== itemsRequestId) return;
     if (res.status === 401 && isPrivateFeedFilter()) {
@@ -750,20 +788,14 @@ async function fetchAndRenderItems(options = {}) {
     const data = await res.json();
     if (requestId !== itemsRequestId) return;
     if (!data.success) throw new Error(data.message || 'Could not load items.');
-    loadedItems = sortItems(data.items);
-    if (pendingStartPage) {
-      currentPage = pendingStartPage;
-      pendingStartPage = null;
-    }
-    renderItemsGrid(loadedItems);
-    syncFeedUrl();
-    if (pendingScrollItemId) {
-      scrollToAndHighlightItem(pendingScrollItemId);
-      pendingScrollItemId = null;
-    }
+    const signature = JSON.stringify(data.items);
+    feedCache.set(cacheKey, { items: data.items, signature });
+    // The cached list is already on screen: re-render (same page) only if something changed.
+    if (!cached || cached.signature !== signature) showItems(data.items);
     fetchStats();
   } catch (err) {
-    if (requestId === itemsRequestId) showItemsError(grid);
+    // A failed background refresh keeps the cached list rather than replacing it with an error.
+    if (requestId === itemsRequestId && !cached) showItemsError(grid);
   } finally {
     if (requestId === itemsRequestId) {
       grid.removeAttribute('aria-busy');
@@ -890,9 +922,16 @@ function renderItemsGrid(items) {
         badgeHtml = '<span class="item-badge badge-found">Found</span>';
       }
 
+      // Potential Match: the original shimmering badge, in the card header (default) or in
+      // the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
-      if (item.potentialMatch && currentUser) {
-        matchBadgeHtml = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+      let matchPillHtml = '';
+      const showMatch = item.potentialMatch && currentUser && !(currentFilter === 'mine' && item.ownerSummary);
+      if (showMatch) {
+        // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
+        const badge = `<button type="button" class="btn-match-qr potential-match-badge" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
+        if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
+        else matchBadgeHtml = badge;
       }
 
       // Admins and the reporter can both remove a report, lost/found/claimed alike -
@@ -912,8 +951,37 @@ function renderItemsGrid(items) {
           ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing">⚑ Reported</button>'
           : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}">⚑ Report</button>`
         : '';
-      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + delBtnHtml + flagBtnHtml;
-      const ownerPanelHtml = isMyReportsView ? myReportPanelHtml(item) : '';
+      // The muted "Report" link sits at the end of the status row (the same slot the owner
+      // counters use in My Reports), so it never needs a row of its own.
+      // Your own reports (and every card, for admins) put Remove in that same slot, so the
+      // status and the action share one bottom row. Only a bottom-placed Potential Match
+      // (MATCH_PLACEMENT = 'footer') still gets a bar of its own, with Remove beside it.
+      const removeInStatusRow = Boolean(delBtnHtml) && !matchBadgeHtml;
+      const actionsHtml = isMyReportsView ? '' : matchBadgeHtml + (removeInStatusRow ? '' : delBtnHtml);
+      const statusTrailingHtml = isMyReportsView
+        ? myReportCountsHtml(item) + myReportMenuHtml(item)
+        : flagBtnHtml || (removeInStatusRow ? delBtnHtml : '');
+      // Footer: the shared status row on every card. In My Reports it is the only line
+      // (counters and the "⋮" menu at its end). Elsewhere a compact action bar follows when
+      // there is something to do: only a bottom-placed Potential Match, with Remove beside it.
+      const statusRowHtml = `<div class="listing-status-row">${statusIndicatorHtml(item)}${statusTrailingHtml}</div>`;
+      const actionBarHtml = isMyReportsView
+        ? ''
+        : actionsHtml
+          ? `<div class="card-actions listing-actions listing-action-bar">${actionsHtml}</div>`
+          : '';
+      const footerHtml = `<div class="listing-footer">${statusRowHtml}${actionBarHtml}</div>`;
+
+      // Reference code + QR: a line of the facts list (it is metadata, like location and
+      // time), so the header only holds the type badge and Potential Match.
+      const refHtml = !item.refCode
+        ? ''
+        : !canShowItemQr(item)
+          ? `<span class="ref-code listing-ref listing-ref-code" title="Reference code">${escapeHtml(item.refCode)}</span>`
+          : `<button type="button" class="ref-code listing-ref listing-ref-button" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}"><span class="listing-ref-code">${escapeHtml(item.refCode)}</span><span class="listing-ref-action" aria-hidden="true">QR</span></button>`;
+      const refFactHtml = refHtml
+        ? `<li class="listing-fact-ref"><span class="listing-fact-icon" aria-hidden="true">🏷️</span><span><span class="visually-hidden">Reference code: </span>${refHtml}</span></li>`
+        : '';
 
       const photoUrl = getItemPhotoUrl(item);
       const photoInteraction = photoUrl
@@ -938,14 +1006,7 @@ function renderItemsGrid(items) {
         ${photoHtml}
         <div class="listing-body">
           <div class="listing-topline">
-            ${badgeHtml}
-            ${
-              item.refCode
-                ? !canShowItemQr(item)
-                  ? `<span class="ref-code listing-ref listing-ref-code" title="Reference code">${escapeHtml(item.refCode)}</span>`
-                  : `<button type="button" class="ref-code listing-ref listing-ref-button" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}"><span class="listing-ref-code">${escapeHtml(item.refCode)}</span><span class="listing-ref-action" aria-hidden="true">QR</span></button>`
-                : ''
-            }
+            ${matchPillHtml ? `<span class="listing-topline-tags">${badgeHtml}${matchPillHtml}</span>` : badgeHtml}
           </div>
           <h3 class="listing-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
           <p class="listing-category">${escapeHtml(item.category || 'Uncategorized')}</p>
@@ -957,12 +1018,12 @@ function renderItemsGrid(items) {
               : ''
           }
           <ul class="listing-facts">
-            <li><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
+            <li title="${escapeHtml(item.location || '')}"><span class="listing-fact-icon" aria-hidden="true">📍</span><span><span class="visually-hidden">Location: </span>${escapeHtml(item.location || 'Location not given')}</span></li>
             <li><span class="listing-fact-icon" aria-hidden="true">🕐</span><span>${cardTimeHtml(item.createdAt || item.date, 'Reported')}</span></li>
+            ${refFactHtml}
             ${item.claimedAt ? `<li><span class="listing-fact-icon" aria-hidden="true">✅</span><span>${cardTimeHtml(item.claimedAt, 'Claimed')}</span></li>` : ''}
           </ul>
-          ${actionsHtml ? `<div class="card-actions listing-actions">${actionsHtml}</div>` : ''}
-          ${ownerPanelHtml}
+          ${footerHtml}
         </div>
       </article>
     `;
@@ -982,57 +1043,100 @@ function isItemClaimed(item) {
 }
 
 // ── My Reports: owner panel on each of the student's own report cards ──────
-// Status, finder alerts, possible matches and Edit / Mark returned / Delete.
+// Status, finder alerts, possible matches and a "⋮" menu with Edit (or Reopen) / Delete.
 // Everything resolves between students: no approval step.
-function myReportPanelHtml(item) {
-  const summary = item.ownerSummary || {};
-  const claimed = isItemClaimed(item);
-  const archived = item.status === 'archived';
-  const hidden = Boolean(summary.hidden);
-  const state = claimed ? 'returned' : hidden ? 'hidden' : archived ? 'archived' : item.type;
-  const statusText = claimed
-    ? 'Returned — this report is closed'
-    : hidden
-      ? 'Hidden after reports from several students — not shown on campus listings'
-      : archived
-        ? 'Archived — hidden from the campus listing'
-        : item.type === 'lost'
-          ? 'Still looking — visible to finders'
-          : 'Waiting for the owner to claim it';
+// ── Card status (shared by every lost/found card) ──────────────────────────
+// One slim "what's happening with it now" indicator. Hidden and Archived only ever
+// reach the poster (other students never receive those reports).
+const LISTING_STATUS = {
+  looking: { label: 'Looking', hint: 'The owner is still looking for this item' },
+  waiting: { label: 'Waiting for owner', hint: 'Found and waiting for its owner to claim it' },
+  returned: { label: 'Returned', hint: 'Returned to its owner — this report is closed' },
+  hidden: { label: 'Hidden', hint: 'Hidden after reports from several students — not shown on campus listings' },
+  archived: { label: 'Archived', hint: 'Archived — hidden from the campus listing' },
+};
 
+function listingStatus(item) {
+  if (isItemClaimed(item)) return 'returned';
+  if (item.ownerSummary?.hidden) return 'hidden';
+  if (item.status === 'archived') return 'archived';
+  return item.type === 'found' ? 'waiting' : 'looking';
+}
+
+function statusIndicatorHtml(item) {
+  const key = listingStatus(item);
+  const { label, hint } = LISTING_STATUS[key];
+  return `<span class="status-indicator status-indicator--${key}" title="${escapeHtml(hint)}"><span class="status-indicator-dot" aria-hidden="true"></span><span class="status-indicator-label">${label}</span><span class="visually-hidden">: ${escapeHtml(hint)}</span></span>`;
+}
+
+// ── My Reports only: owner counters (sit at the end of the status row) ─────
+function myReportCountHtml({ icon, count, extra, kind, label, action, args }) {
+  const inner = `<span aria-hidden="true">${icon}</span><span class="my-report-count-num">${count}</span>${
+    extra ? `<span class="my-report-count-extra">· ${extra}</span>` : ''
+  }`;
+  // A zero stays visible (muted) so every card has the same row and positions.
+  if (!count || !action) {
+    return `<span class="my-report-count is-zero" role="img" aria-label="${label}">${inner}</span>`;
+  }
+  return `<button type="button" class="my-report-count is-${kind}" data-action="${action}"${
+    args ? ` data-args="${args}"` : ''
+  } aria-label="${label}">${inner}</button>`;
+}
+
+function myReportCountsHtml(item) {
+  const summary = item.ownerSummary || {};
   const alerts = Number(summary.alertCount) || 0;
   const unread = Number(summary.unreadAlertCount) || 0;
   const matches = Number(summary.matchCount) || 0;
-  const alertLabel = alerts ? `${alerts} alert${alerts === 1 ? '' : 's'}${unread ? ` · ${unread} new` : ''}` : 'No alerts';
-  const matchLabel = matches ? `${matches} possible match${matches === 1 ? '' : 'es'}` : 'No matches yet';
-  const alertSignal = alerts
-    ? `<button type="button" class="my-report-signal${unread ? ' is-new' : ''}" data-action="openNotificationsModal" aria-label="Finder alerts: ${alertLabel}. Open notifications">`
-    : '<span class="my-report-signal is-empty">';
-  const matchSignal =
-    matches && item.potentialMatch
-      ? `<button type="button" class="my-report-signal is-match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="${matchLabel}. Review the closest one">`
-      : '<span class="my-report-signal is-empty">';
+  const alertCount = myReportCountHtml({
+    icon: '🔔',
+    count: alerts,
+    extra: unread ? `${unread} new` : '',
+    kind: unread ? 'new' : 'alerts',
+    label: alerts
+      ? `${alerts} finder alert${alerts === 1 ? '' : 's'}${unread ? `, ${unread} new` : ''}. Open notifications`
+      : 'No finder alerts yet',
+    action: 'openNotificationsModal',
+  });
+  const matchCount = myReportCountHtml({
+    icon: '✨',
+    count: matches,
+    kind: 'match',
+    label: matches ? `${matches} possible match${matches === 1 ? '' : 'es'}. Review the closest one` : 'No possible matches yet',
+    action: matches && item.potentialMatch ? 'openMatchQrModal' : '',
+    args: matches && item.potentialMatch ? actionArgs(item.id, item.potentialMatch.id) : '',
+  });
+  return `<span class="my-report-counts">${alertCount}${matchCount}</span>`;
+}
 
-  const actionArgsId = actionArgs(item.id);
-  const actions = [
-    claimed || archived
-      ? ''
-      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="openEditReportModal" data-args="${actionArgsId}">Edit</button>`,
-    archived
-      ? ''
-      : `<button type="button" class="btn-sm btn-outline my-report-action" data-action="markReportReturned" data-args="${actionArgsId}">${claimed ? 'Reopen' : 'Mark returned'}</button>`,
-    `<button type="button" class="btn-sm btn-del my-report-action" data-action="deleteItem" data-args="${actionArgsId}">Delete</button>`,
-  ].join('');
-
+// ── My Reports only: "⋮" menu at the end of the status row ─────────────────
+// Edit (Reopen on a returned report) and Delete. Returns are normally confirmed in the
+// conversation; a return outside the app is closed from the Edit dialog. The menu is the
+// shared one from the belongings vault, so outside click and Escape already close it.
+function myReportMenuHtml(item) {
+  const claimed = isItemClaimed(item);
+  const archived = item.status === 'archived';
+  const menuItem = (action, icon, label, cls = '') =>
+    `<button type="button" role="menuitem"${cls ? ` class="${cls}"` : ''} data-action="myReportMenuAction" data-args="${actionArgs(action, item.id)}">${icon}<span>${label}</span></button>`;
+  const main = archived
+    ? ''
+    : claimed
+      ? menuItem('markReportReturned', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></svg>', 'Reopen report')
+      : menuItem('openEditReportModal', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>', 'Edit report');
   return `
-    <div class="my-report-panel">
-      <p class="my-report-status my-report-status--${state}"><span class="my-report-dot" aria-hidden="true"></span>${statusText}</p>
-      <div class="my-report-signals">
-        ${alertSignal}<span class="my-report-signal-icon" aria-hidden="true">🔔</span><span>${alertLabel}</span>${alerts ? '</button>' : '</span>'}
-        ${matchSignal}<span class="my-report-signal-icon" aria-hidden="true">✨</span><span>${matchLabel}</span>${matches && item.potentialMatch ? '</button>' : '</span>'}
-      </div>
-      <div class="my-report-actions">${actions}</div>
-    </div>`;
+      <div class="belonging-menu-wrap my-report-menu">
+        <button type="button" class="my-report-menu-btn" aria-label="Actions for ${escapeHtml(item.title)}" aria-haspopup="menu" aria-expanded="false" data-action="toggleBelongingMenu" data-args="${actionArgs('$event', item.id)}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg></button>
+        <div class="belonging-menu" id="belonging-menu-${escapeHtml(item.id)}" role="menu">
+          ${main}${menuItem('deleteItem', '<svg class="belonging-menu-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="m19 6-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>', 'Delete report', 'danger')}
+        </div>
+      </div>`;
+}
+
+// Close the menu, then run the item's action (Delete still opens its confirm dialog).
+function myReportMenuAction(action, id) {
+  const actions = { openEditReportModal, markReportReturned, deleteItem };
+  closeBelongingMenus();
+  actions[action]?.(id);
 }
 
 const REPORT_CATEGORIES = [
@@ -1131,6 +1235,14 @@ function removeEditReportPhoto() {
   editReportRemovePhoto = true;
   document.getElementById('editReportPhotoHint').textContent = 'Photo will be removed when you save.';
   setEditReportPhotoPreview('');
+}
+
+// Fallback for a return that happened outside the app's conversation flow.
+function markEditingReportReturned() {
+  const id = editingReportId;
+  if (!id) return;
+  closeEditReportModal();
+  markReportReturned(id);
 }
 
 function closeEditReportModal() {
@@ -1414,8 +1526,8 @@ function updateFilterUi() {
 function setFilter(filter) {
   currentFilter = filter;
   currentPage = 1;
-  updateFilterUi();
-  fetchAndRenderItems();
+  updateFilterUi(); // the chip turns active right away, before any network
+  fetchAndRenderItems({ fromCache: true });
 }
 
 function setLocationFilter(loc) {
@@ -1768,9 +1880,11 @@ function closeAuthRequiredModal() {
 
 function closeBelongingMenus() {
   document.querySelectorAll('.belonging-menu.open').forEach((menu) => {
+    const hadFocus = menu.contains(document.activeElement);
     menu.classList.remove('open');
     menu.parentElement?.classList.remove('menu-open');
     menu.previousElementSibling?.setAttribute('aria-expanded', 'false');
+    if (hadFocus) menu.previousElementSibling?.focus();
   });
 }
 
