@@ -928,8 +928,8 @@ function renderItemsGrid(items) {
       }[statusKey];
       const badgeHtml = `<span class="listing-status listing-status--${statusKey}" title="${escapeHtml(statusInfo.hint)}"><span class="item-badge badge-${pillTone} listing-status-pill">${typeWord}</span><span class="listing-status-helper">${helperText}</span></span>`;
 
-      // Potential Match: a small, quiet chip over the media's bottom-left corner (default);
-      // the header and bottom-bar variants keep the original shimmering badge - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
+      // Potential Match: the original shimmering badge, over the media's bottom-left corner
+      // (default), in the header or in the bottom bar - see MATCH_PLACEMENT. My Reports has its own ✨ counter instead.
       let matchBadgeHtml = '';
       let matchPillHtml = '';
       let matchMediaHtml = '';
@@ -937,9 +937,7 @@ function renderItemsGrid(items) {
       if (showMatch) {
         // Same original badge (shimmer, glow, pulsing sparkle) in either spot.
         const badge = `<button type="button" class="btn-match-qr potential-match-badge" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}"><span class="potential-match-shimmer" aria-hidden="true"></span><svg aria-hidden="true" focusable="false" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fde68a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="potential-match-label">Potential Match</span></button>`;
-        if (MATCH_PLACEMENT === 'media') {
-          matchMediaHtml = `<button type="button" class="listing-match-chip" title="View the potential match" data-action="openMatchQrModal" data-args="${actionArgs(item.id, item.potentialMatch.id)}" aria-label="Potential match for ${escapeHtml(item.title)}: view it"><svg class="listing-match-chip-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg><span class="listing-match-chip-label">Potential match</span></button>`;
-        }
+        if (MATCH_PLACEMENT === 'media') matchMediaHtml = badge;
         else if (MATCH_PLACEMENT === 'header') matchPillHtml = badge;
         else matchBadgeHtml = badge;
       }
