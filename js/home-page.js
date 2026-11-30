@@ -1076,18 +1076,28 @@ function statusIndicatorHtml(item) {
   return `<span class="status-indicator status-indicator--${key}" title="${escapeHtml(hint)}"><span class="status-indicator-dot" aria-hidden="true"></span><span class="status-indicator-label">${label}</span><span class="visually-hidden">: ${escapeHtml(hint)}</span></span>`;
 }
 
-// ── My Reports only: owner counters (sit at the end of the status row) ─────
-function myReportCountHtml({ icon, count, extra, kind, label, action, args }) {
-  const inner = `<span aria-hidden="true">${icon}</span><span class="my-report-count-num">${count}</span>${
-    extra ? `<span class="my-report-count-extra">· ${extra}</span>` : ''
-  }`;
-  // A zero stays visible (muted) so every card has the same row and positions.
-  if (!count || !action) {
-    return `<span class="my-report-count is-zero" role="img" aria-label="${label}">${inner}</span>`;
+// ── My Reports only: owner counters (sit at the end of the footer, before "⋮") ─
+// A quiet icon + number, no pill. A zero is left out: a report with no activity shows
+// just the "⋮" menu, and a count only appears once there is something to open.
+const MY_REPORT_COUNT_ICONS = {
+  alerts:
+    '<svg class="my-report-count-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>',
+  match:
+    '<svg class="my-report-count-icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/><path d="m19 14 .9 2.1L22 17l-2.1.9L19 20l-.9-2.1L16 17l2.1-.9L19 14Z"/></svg>',
+};
+
+function myReportCountHtml({ icon, count, unread, kind, label, action, args }) {
+  if (!count) return '';
+  // Unread alerts: a small blue dot on the icon (the label says how many are new).
+  const inner = `<span class="my-report-count-iconwrap">${MY_REPORT_COUNT_ICONS[icon]}${
+    unread ? '<span class="my-report-count-dot" aria-hidden="true"></span>' : ''
+  }</span><span class="my-report-count-num">${count}</span>`;
+  if (!action) {
+    return `<span class="my-report-count is-${kind}" role="img" aria-label="${label}">${inner}</span>`;
   }
   return `<button type="button" class="my-report-count is-${kind}" data-action="${action}"${
     args ? ` data-args="${args}"` : ''
-  } aria-label="${label}">${inner}</button>`;
+  } aria-label="${label}" title="${label}">${inner}</button>`;
 }
 
 function myReportCountsHtml(item) {
@@ -1096,24 +1106,22 @@ function myReportCountsHtml(item) {
   const unread = Number(summary.unreadAlertCount) || 0;
   const matches = Number(summary.matchCount) || 0;
   const alertCount = myReportCountHtml({
-    icon: '🔔',
+    icon: 'alerts',
     count: alerts,
-    extra: unread ? `${unread} new` : '',
+    unread: unread > 0,
     kind: unread ? 'new' : 'alerts',
-    label: alerts
-      ? `${alerts} finder alert${alerts === 1 ? '' : 's'}${unread ? `, ${unread} new` : ''}. Open notifications`
-      : 'No finder alerts yet',
+    label: `${alerts} finder alert${alerts === 1 ? '' : 's'}${unread ? `, ${unread} new` : ''}. Open notifications`,
     action: 'openNotificationsModal',
   });
   const matchCount = myReportCountHtml({
-    icon: '✨',
+    icon: 'match',
     count: matches,
     kind: 'match',
-    label: matches ? `${matches} possible match${matches === 1 ? '' : 'es'}. Review the closest one` : 'No possible matches yet',
-    action: matches && item.potentialMatch ? 'openMatchQrModal' : '',
-    args: matches && item.potentialMatch ? actionArgs(item.id, item.potentialMatch.id) : '',
+    label: `${matches} possible match${matches === 1 ? '' : 'es'}. Review the closest one`,
+    action: item.potentialMatch ? 'openMatchQrModal' : '',
+    args: item.potentialMatch ? actionArgs(item.id, item.potentialMatch.id) : '',
   });
-  return `<span class="my-report-counts">${alertCount}${matchCount}</span>`;
+  return alertCount || matchCount ? `<span class="my-report-counts">${alertCount}${matchCount}</span>` : '';
 }
 
 // ── My Reports only: "⋮" menu at the end of the status row ─────────────────
