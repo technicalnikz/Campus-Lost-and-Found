@@ -78,7 +78,7 @@
     </section>
 
     <section class="about-section" aria-labelledby="using-title">
-      <div class="about-section-heading">
+      <div class="about-section-heading about-section-heading--split">
         <p class="about-eyebrow">Simple process</p>
         <h2 id="using-title">How Back2You works</h2>
         <p>Back2You brings campus listings and item reports together in one place. Start by checking the listings; if you cannot find what you need, add a clear report so others can help.</p>
@@ -183,12 +183,13 @@
             </div>
           </article>
         </div>
-        <p class="account-note">
+        <div class="account-note" role="note" aria-label="Account requirements">
           <svg class="account-note-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>
-          <span>Student self-registration uses a CSPC student email ending in <strong>@my.cspc.edu.ph</strong>. Your password
-          must be at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a special
-          symbol.</span>
-        </p>
+          <div class="account-note-rules">
+            <p><span class="account-note-label">Student email</span>Student self-registration uses a CSPC student email ending in <strong>@my.cspc.edu.ph</strong>.</p>
+            <p><span class="account-note-label">Password</span>Your password must be at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a special symbol.</p>
+          </div>
+        </div>
       </section>
 
       <section class="about-section about-guidance" aria-labelledby="guidance-title">

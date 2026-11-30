@@ -389,3 +389,122 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ── Balance pass ─────────────────────────────────────────────────────────── */
+
+/* Wide screens: title on the left, its intro paragraph on the right, so the
+   header uses the panel's full width instead of a tall narrow column. */
+@media (min-width: 1100px) {
+  .about-section-heading--split {
+    display: grid;
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    column-gap: clamp(2rem, 5vw, 4rem);
+    align-items: end;
+    max-width: none;
+    margin-bottom: 1.5rem;
+  }
+  .about-section-heading--split .about-eyebrow {
+    grid-column: 1;
+  }
+  .about-section-heading--split h2 {
+    grid-column: 1;
+    margin-bottom: 0;
+  }
+  .about-section-heading--split > h2 + p {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: end;
+  }
+}
+
+/* Account requirements: two labelled rules (side by side when there is room). */
+.account-note-rules {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.account-note-rules p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9375rem;
+  line-height: 1.6;
+}
+.account-note-label {
+  display: block;
+  margin-bottom: 0.15rem;
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+@media (min-width: 760px) {
+  .account-note {
+    padding: 1rem 1.25rem;
+  }
+  .account-note-rules {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+    column-gap: 1.5rem;
+  }
+}
+
+/* Phones: put each card's icon beside its title, not beside the whole text, so
+   descriptions get the full card width (much shorter cards). */
+@media (max-width: 600px) {
+  .benefit-row {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.6rem;
+    padding: 1rem;
+  }
+  .benefit-row > div {
+    display: contents;
+  }
+  .benefit-row .benefit-icon {
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .benefit-row h3 {
+    margin: 0;
+  }
+  .benefit-row p {
+    grid-column: 1 / -1;
+  }
+
+  .about-step {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    row-gap: 0.6rem;
+  }
+  .about-step-head {
+    display: contents;
+  }
+  .about-step-head .about-card-icon {
+    grid-column: 1;
+    grid-row: 1;
+    width: 2.25rem;
+    height: 2.25rem;
+  }
+  .about-step h3 {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+  .about-step-num {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .about-step p {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 600px) {
+  .account-note-label {
+    display: inline;
+    margin: 0 0.4rem 0 0;
+  }
+}
