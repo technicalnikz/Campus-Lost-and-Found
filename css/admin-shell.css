@@ -2242,3 +2242,342 @@
 :root .admin-app #adminItemsTable th:first-child {
   white-space: nowrap;
 }
+
+/* ── Reported listings (student reports waiting for a decision) ────────────
+   Same table look as Claims; reasons are small neutral chips, notes are quoted. */
+#adminReportsTable,
+#adminReviewedTable {
+  width: 100%;
+  min-width: 44rem;
+}
+#adminReportsTable th,
+#adminReportsTable td,
+#adminReviewedTable th,
+#adminReviewedTable td {
+  padding: 0.75rem 0.8rem;
+  text-align: left;
+  vertical-align: top;
+}
+#adminReportsTable td small,
+#adminReviewedTable td small {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.report-count {
+  display: block;
+  color: var(--text-main);
+  font-size: 0.875rem;
+}
+.report-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+.report-reason {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-main) 5%, transparent);
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.report-notes {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 22rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.report-muted {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.reported-actions {
+  white-space: nowrap;
+}
+.reported-actions .action-btn + .action-btn {
+  margin-left: 0.35rem;
+}
+.reports-subhead {
+  margin: 1.75rem 0 0.75rem;
+  color: var(--text-main);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+a.badge.admin-status-rejected {
+  margin-left: 0.3rem;
+  text-decoration: none;
+}
+
+/* Optional note in the confirm dialog (used for the message to the poster). */
+.action-confirm-note {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 1rem;
+  text-align: left;
+}
+.action-confirm-note label {
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.action-confirm-note small {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.action-confirm-note textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg, transparent);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.875rem;
+  resize: vertical;
+}
+
+/* ── Feedback & ratings view ─────────────────────────────────────────────────
+   Mirrors the student review form: a 1–5 star rating, up to five tags (green for
+   praise, red for problems) and an optional comment, plus who left it (owner or
+   finder), the item and the date. The summary bars double as filters. */
+.feedback-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+:root .admin-app .feedback-summary-title {
+  margin: 0 0 0.75rem;
+  color: var(--text-main);
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.feedback-bars {
+  display: grid;
+  gap: 0.15rem;
+}
+/* A breakdown row that is also a button. */
+.admin-app .feedback-bar {
+  width: calc(100% + 1rem);
+  margin: 0 -0.5rem;
+  padding: 0.35rem 0.5rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.admin-app .feedback-bar:hover {
+  background: color-mix(in srgb, var(--text-main) 6%, transparent);
+}
+.admin-app .feedback-bar:focus-visible {
+  outline: 2px solid var(--viz-accent);
+  outline-offset: 1px;
+}
+.admin-app .feedback-bar.is-active {
+  background: color-mix(in srgb, var(--viz-accent) 16%, transparent);
+}
+.admin-app .feedback-bar.is-active .breakdown-label {
+  color: var(--text-main);
+  font-weight: 700;
+}
+#feedbackRatingBars .breakdown-label {
+  color: #f5b700;
+  letter-spacing: 0.05em;
+}
+.feedback-bar.is-negative .breakdown-fill {
+  background: var(--badge-lost-fg, #f87171);
+}
+.feedback-bar.is-positive .breakdown-fill {
+  background: var(--badge-found-fg, #4ade80);
+}
+
+/* Filters: search wide, the five selects share the rest of the row. */
+:root .admin-app .admin-search-row.feedback-filters {
+  display: grid;
+  grid-template-columns: minmax(14rem, 2fr) repeat(5, minmax(0, 1fr));
+  gap: 0.6rem;
+  max-width: none;
+  margin-bottom: 0.6rem;
+}
+:root .admin-app .admin-search-row.feedback-filters .form-control {
+  height: 2.5rem;
+  min-height: 2.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.feedback-stats {
+  display: grid;
+  gap: 0.45rem;
+  margin: 1rem 0 0;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--viz-grid, var(--border));
+}
+.feedback-stats div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.feedback-stats dt {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.feedback-stats dd {
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.875rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.feedback-results-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 1.75rem;
+  margin-bottom: 0.6rem;
+  color: var(--text-muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+#adminFeedbackTable {
+  width: 100%;
+  min-width: 50rem;
+  table-layout: fixed;
+}
+#adminFeedbackTable .feedback-col-rating {
+  width: 8.5rem;
+}
+#adminFeedbackTable .feedback-col-from {
+  width: 11rem;
+}
+#adminFeedbackTable .feedback-col-item {
+  width: 13rem;
+}
+#adminFeedbackTable .feedback-col-date {
+  width: 9.5rem;
+}
+#adminFeedbackTable th,
+#adminFeedbackTable td {
+  padding: 0.8rem;
+  text-align: left;
+  vertical-align: top;
+}
+#adminFeedbackTable td small {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+#adminFeedbackTable td.td-title {
+  overflow-wrap: anywhere;
+}
+.feedback-stars {
+  display: block;
+  color: #f5b700;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.feedback-rating-num {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.feedback-comment {
+  max-width: 62ch;
+  margin: 0;
+  color: var(--text-main);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.feedback-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.45rem;
+}
+.feedback-text > .report-muted + .feedback-tags {
+  margin-top: 0.35rem;
+}
+.feedback-tag {
+  padding: 0.12rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.feedback-tag.is-positive {
+  border-color: var(--badge-found-border, rgba(34, 197, 94, 0.4));
+  background: var(--badge-found-bg, rgba(34, 197, 94, 0.16));
+  color: var(--badge-found-fg, #86efac);
+}
+.feedback-tag.is-negative {
+  border-color: var(--badge-lost-border, rgba(239, 68, 68, 0.4));
+  background: var(--badge-lost-bg, rgba(239, 68, 68, 0.16));
+  color: var(--badge-lost-fg, #fca5a5);
+}
+.feedback-date {
+  white-space: nowrap;
+}
+.feedback-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+/* Dashboard "Recent feedback": who, which item and when. */
+.reviews-row-meta {
+  margin: 0.2rem 0 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+@media (max-width: 1300px) {
+  :root .admin-app .admin-search-row.feedback-filters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  :root .admin-app .admin-search-row.feedback-filters .feedback-search {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 900px) {
+  .feedback-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  :root .admin-app .admin-search-row.feedback-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

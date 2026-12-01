@@ -279,14 +279,39 @@ const listingFlagAttempts = new Map();
 function listingFlags(item) {
   return Array.isArray(item?.flags) ? item.flags : [];
 }
+// Every flag waits in the admin queue until an admin decides: "dismissed" (the listing
+// stays up) or "upheld" (the listing is hidden). Flags stored before reviews existed
+// have no status and count as open.
+function isOpenFlag(flag) {
+  return !flag.status || flag.status === 'open';
+}
+function openListingFlags(item) {
+  return listingFlags(item).filter(isOpenFlag);
+}
+function distinctFlaggers(flags) {
+  return new Set(flags.map((flag) => String(flag.userId))).size;
+}
+const LISTING_FLAG_REASON_LABELS = {
+  scam: 'Fake post or scam attempt',
+  spam: 'Spam',
+  duplicate: 'Duplicate',
+  inappropriate: 'Inappropriate',
+  other: 'Something else',
+};
 function isListingHidden(item) {
   return Boolean(item?.hiddenByFlags);
 }
-// Who flagged a listing is never sent to its poster (or to anyone else).
+// Who flagged a listing is never sent to its poster (or to anyone else), and the
+// admin's review record stays on the admin side (the poster gets ownerSummary.review).
 function withoutFlagIdentities(item) {
-  if (!item || !('flags' in item)) return item;
-  const { flags, ...rest } = item;
+  if (!item || (!('flags' in item) && !('moderation' in item))) return item;
+  const { flags, moderation, ...rest } = item;
   return rest;
+}
+// What the poster sees about a hidden listing: waiting for an admin, or hidden by one.
+function listingReviewState(item) {
+  if (!isListingHidden(item)) return null;
+  return item.moderation?.status === 'removed' && !openListingFlags(item).length ? 'removed' : 'pending';
 }
 
 // Reference codes end in random characters, so a code is never handed out twice, even
@@ -1076,10 +1101,27 @@ router.post('/reviews', requireAuth, (req, res) => {
 });
 
 // GET /api/items/reviews - Admin: every app-experience review, newest first, with the average.
+// Each review keeps the student-side format (rating 1-5, tags from REVIEW_TAGS, comment,
+// role, userName, createdAt) plus the reviewed item's title, reference code and type, so
+// the admin list can say what the feedback was about. `tags` lists the valid tags in the
+// order the student form shows them.
 router.get('/reviews', requireRole('admin'), (req, res) => {
-  const reviews = getReviews().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const itemsById = new Map(getItems().map((item) => [String(item.id), item]));
+  const reviews = getReviews()
+    .map((review) => {
+      const item = itemsById.get(String(review.itemId));
+      return {
+        ...review,
+        comment: review.comment || '',
+        tags: Array.isArray(review.tags) ? review.tags.filter((tag) => REVIEW_TAGS.includes(tag)) : [],
+        itemTitle: item?.title || null,
+        itemRefCode: item?.refCode || null,
+        itemType: item?.type || null,
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const average = reviews.length ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length : 0;
-  res.json({ success: true, reviews, average, count: reviews.length });
+  res.json({ success: true, reviews, average, count: reviews.length, tags: REVIEW_TAGS });
 });
 
 // ── Handover meetup: live location sharing on an approved claim ────────────
@@ -1713,7 +1755,8 @@ router.get('/', (req, res) => {
       match?.type === 'lost' &&
       String(match.reportedBy) === String(user.id)
     );
-    const viewerFlagged = Boolean(user && listingFlags(item).some((flag) => String(flag.userId) === String(user.id)));
+    const viewerFlag = user ? listingFlags(item).find((flag) => String(flag.userId) === String(user.id)) : null;
+    const viewerFlagged = Boolean(viewerFlag);
     return canViewPrivateFields
       ? {
           ...withoutFlagIdentities(item),
@@ -1725,10 +1768,14 @@ router.get('/', (req, res) => {
             : null,
           // Owner-only summary for the My Reports view.
           ownerSummary: {
-            alertCount: notifications.length,
-            unreadAlertCount: notifications.filter((notification) => !notification.read).length,
+            alertCount: notifications.filter((notification) => notification.notificationType !== 'moderation').length,
+            unreadAlertCount: notifications.filter(
+              (notification) => notification.notificationType !== 'moderation' && !notification.read
+            ).length,
             matchCount: matches.length,
             hidden: isListingHidden(item),
+            // 'pending' (hidden, waiting for an admin) or 'removed' (hidden by an admin).
+            review: listingReviewState(item),
             flagCount: new Set(listingFlags(item).map((flag) => String(flag.userId))).size,
           },
         }
@@ -1740,6 +1787,8 @@ router.get('/', (req, res) => {
             canRequestClaim
           ),
           viewerFlagged,
+          // Lets the "Reported" button say whether an admin has looked at it yet.
+          ...(viewerFlag ? { viewerReportReviewed: !isOpenFlag(viewerFlag) } : {}),
         };
   });
 
@@ -2377,6 +2426,11 @@ router.get('/my-notifications', requireAuth, (req, res) => {
     }
   });
 
+  // Outcomes of listings this student reported, once an admin has reviewed them.
+  items.forEach((item) => {
+    reviewedFlagsOf(item, userId).forEach((flag) => notifications.push(reportOutcomeNotification(item, flag)));
+  });
+
   const claims = getClaims();
   claims
     .filter((claim) => claim.claimantId === userId && claim.notification)
@@ -2614,7 +2668,7 @@ router.patch('/notifications/read', requireAuth, (req, res) => {
       (reference) =>
         !reference ||
         typeof reference !== 'object' ||
-        !['item', 'claim', 'claim-conversation'].includes(reference.kind) ||
+        !['item', 'claim', 'claim-conversation', 'flag'].includes(reference.kind) ||
         typeof reference.recordId !== 'string' ||
         !reference.recordId.trim() ||
         reference.recordId.length > 200 ||
@@ -2645,6 +2699,16 @@ router.patch('/notifications/read', requireAuth, (req, res) => {
         !notification.read
       ) {
         notification.read = true;
+        itemsChanged = true;
+        updatedCount++;
+      }
+    });
+  });
+
+  items.forEach((item) => {
+    reviewedFlagsOf(item, userId).forEach((flag) => {
+      if (identities.has(`flag:${item.id}:${flag.id}`) && !flag.outcomeRead) {
+        flag.outcomeRead = true;
         itemsChanged = true;
         updatedCount++;
       }
@@ -2697,7 +2761,7 @@ router.delete('/notifications', requireAuth, (req, res) => {
       (reference) =>
         !reference ||
         typeof reference !== 'object' ||
-        !['item', 'claim', 'claim-conversation'].includes(reference.kind) ||
+        !['item', 'claim', 'claim-conversation', 'flag'].includes(reference.kind) ||
         typeof reference.recordId !== 'string' ||
         !reference.recordId.trim() ||
         reference.recordId.length > 200 ||
@@ -2727,6 +2791,14 @@ router.delete('/notifications', requireAuth, (req, res) => {
     item.notifications = item.notifications.filter(
       (notification) => !identities.has(`item:${item.id}:${notification.id}`)
     );
+  });
+  // Report outcomes: only the notification goes; the report stays on the admin record.
+  items.forEach((item) => {
+    reviewedFlagsOf(item, userId).forEach((flag) => {
+      if (!identities.has(`flag:${item.id}:${flag.id}`)) return;
+      flag.outcomeDeleted = true;
+      deletedCount += 1;
+    });
   });
 
   claims.forEach((claim) => {
@@ -2773,6 +2845,14 @@ router.patch('/notifications/:notifId/read', requireAuth, (req, res) => {
         found = true;
       }
     }
+  });
+
+  items.forEach((item) => {
+    reviewedFlagsOf(item, userId).forEach((flag) => {
+      if (flag.id !== notifId) return;
+      flag.outcomeRead = true;
+      found = true;
+    });
   });
 
   const claims = getClaims();
@@ -3289,12 +3369,21 @@ router.post('/:id/flags', requireAuth, async (req, res) => {
 
   item.flags = [
     ...listingFlags(item),
-    { id: `flag-${crypto.randomUUID()}`, userId: String(user.id), reason, note, createdAt: new Date().toISOString() },
+    {
+      id: `flag-${crypto.randomUUID()}`,
+      userId: String(user.id),
+      reason,
+      note,
+      status: 'open',
+      createdAt: new Date().toISOString(),
+    },
   ];
   recordAttempt(listingFlagAttempts, limitKey, LISTING_FLAG_ACCOUNT_LIMIT);
 
-  const distinctFlaggers = new Set(item.flags.map((flag) => String(flag.userId))).size;
-  const justHidden = !isListingHidden(item) && distinctFlaggers >= LISTING_FLAG_HIDE_THRESHOLD;
+  // Only reports still waiting for review count, so a listing an admin already kept is
+  // not hidden again by the old reports plus a single new one.
+  const openFlaggers = distinctFlaggers(openListingFlags(item));
+  const justHidden = !isListingHidden(item) && openFlaggers >= LISTING_FLAG_HIDE_THRESHOLD;
   if (justHidden) {
     item.hiddenByFlags = true;
     item.hiddenAt = new Date().toISOString();
@@ -3303,7 +3392,7 @@ router.post('/:id/flags', requireAuth, async (req, res) => {
       item,
       { session: { user: { id: 'community', fullName: 'Community reports', role: 'system' } } },
       'Hidden after community reports',
-      `Reported by ${distinctFlaggers} students.`
+      `Reported by ${openFlaggers} students. Waiting for admin review.`
     );
   }
   saveItems(items);
@@ -3313,10 +3402,184 @@ router.post('/:id/flags', requireAuth, async (req, res) => {
     success: true,
     hidden: isListingHidden(item),
     message: justHidden
-      ? 'Thanks. Enough students reported this listing, so it is now hidden.'
-      : 'Thanks. Your report was recorded, and the poster will not see who sent it.',
+      ? 'Thanks. Several students reported this listing, so it is hidden while an admin reviews it.'
+      : 'Thanks. Your report was sent to the Back2You admins for review. The poster will not see who sent it.',
   });
 });
+
+// ── Admin review of reported listings ──
+// GET /api/items/moderation/reports - The admin queue: every lost/found listing with
+// reports still waiting for a decision (hidden ones first), plus the latest decisions so
+// an admin can reverse one. Reporter accounts are never included, only counts, reasons
+// and the notes they wrote.
+function moderationQueueEntry(item) {
+  const open = openListingFlags(item);
+  const reasons = {};
+  open.forEach((flag) => {
+    reasons[flag.reason] = (reasons[flag.reason] || 0) + 1;
+  });
+  const times = open.map((flag) => Date.parse(flag.createdAt)).filter(Number.isFinite);
+  return {
+    id: item.id,
+    title: item.title,
+    refCode: item.refCode,
+    type: item.type,
+    category: item.category,
+    location: item.location,
+    posterName: item.reporterName || 'Unknown',
+    claimed: Boolean(item.claimed),
+    status: item.status,
+    hidden: isListingHidden(item),
+    reportCount: distinctFlaggers(open),
+    reasons,
+    notes: open
+      .filter((flag) => flag.note)
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+      .map((flag) => ({ reason: flag.reason, note: flag.note, createdAt: flag.createdAt })),
+    firstReportedAt: times.length ? new Date(Math.min(...times)).toISOString() : null,
+    lastReportedAt: times.length ? new Date(Math.max(...times)).toISOString() : null,
+    review: item.moderation
+      ? {
+          status: item.moderation.status,
+          reviewedAt: item.moderation.reviewedAt,
+          reviewerName: item.moderation.reviewerName,
+          note: item.moderation.note || '',
+          reportCount: item.moderation.reportCount || 0,
+        }
+      : null,
+  };
+}
+
+router.get('/moderation/reports', requireRole('admin'), (req, res) => {
+  const listings = getItems().filter((item) => ['lost', 'found'].includes(item.type));
+  const reports = listings
+    .filter((item) => openListingFlags(item).length)
+    .map(moderationQueueEntry)
+    .sort(
+      (a, b) =>
+        Number(b.hidden) - Number(a.hidden) ||
+        b.reportCount - a.reportCount ||
+        Date.parse(a.firstReportedAt) - Date.parse(b.firstReportedAt)
+    );
+  const reviewed = listings
+    .filter((item) => item.moderation?.reviewedAt && !openListingFlags(item).length)
+    .sort((a, b) => Date.parse(b.moderation.reviewedAt) - Date.parse(a.moderation.reviewedAt))
+    .slice(0, 20)
+    .map(moderationQueueEntry);
+  res.json({ success: true, reports, reviewed });
+});
+
+// PATCH /api/items/:id/moderation - An admin decides on a reported listing.
+//   keep: the reports are dismissed and the listing is visible again (if it was hidden).
+//   hide: the reports are upheld and the listing stays out of every public view; the
+//         poster still sees it in My Reports. Calling it on a listing with no open
+//         reports reverses an earlier decision.
+// The poster gets a notification (with the admin's optional note) when the listing is
+// hidden or shown again, and each student whose report was reviewed gets the outcome.
+router.patch('/:id/moderation', requireRole('admin'), async (req, res) => {
+  const decision = String(req.body?.decision || '');
+  const note = sanitizeString(req.body?.note || '');
+  if (!['keep', 'hide'].includes(decision)) {
+    return res.status(400).json({ success: false, message: 'Choose whether to keep or hide the listing.' });
+  }
+  if (note.length > 300) {
+    return res.status(400).json({ success: false, message: 'Keep the note under 300 characters.' });
+  }
+  const items = getItems();
+  const item = items.find((entry) => String(entry.id) === String(req.params.id));
+  if (!item || !['lost', 'found'].includes(item.type)) {
+    return res.status(404).json({ success: false, message: 'Listing not found.' });
+  }
+  const open = openListingFlags(item);
+  const wasHidden = isListingHidden(item);
+  const hide = decision === 'hide';
+  if (!open.length && wasHidden === hide) {
+    return res.status(409).json({
+      success: false,
+      message: hide ? 'This listing is already hidden.' : 'This listing is already visible.',
+    });
+  }
+
+  const now = new Date().toISOString();
+  open.forEach((flag) => {
+    flag.status = hide ? 'upheld' : 'dismissed';
+    flag.reviewedAt = now;
+    flag.outcomeRead = false;
+  });
+  item.hiddenByFlags = hide;
+  item.hiddenAt = hide ? item.hiddenAt || now : null;
+  item.moderation = {
+    status: hide ? 'removed' : 'kept',
+    reviewedAt: now,
+    reviewedBy: String(req.session.user.id),
+    reviewerName: req.session.user.fullName || req.session.user.email || 'Admin',
+    note,
+    reportCount: distinctFlaggers(open),
+  };
+  addItemActivity(
+    item,
+    req,
+    hide ? 'Hidden after admin review' : 'Kept after admin review',
+    [open.length ? `${distinctFlaggers(open)} report(s) ${hide ? 'upheld' : 'dismissed'}.` : 'Earlier decision reversed.', note]
+      .filter(Boolean)
+      .join(' ')
+  );
+
+  // The poster only hears about changes they can see: hidden, or visible again.
+  if (hide !== wasHidden || (hide && open.length)) {
+    const topReason = Object.entries(
+      open.reduce((counts, flag) => ({ ...counts, [flag.reason]: (counts[flag.reason] || 0) + 1 }), {})
+    ).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const message = hide
+      ? `An admin reviewed reports about this listing and hid it from campus listings${
+          topReason ? ` (reported as: ${LISTING_FLAG_REASON_LABELS[topReason]})` : ''
+        }. You can still see it in My Reports.${note ? ` Admin's note: ${note}` : ''}`
+      : `An admin reviewed the reports about this listing. It follows the rules and is visible on campus listings again.${
+          note ? ` Admin's note: ${note}` : ''
+        }`;
+    if (!Array.isArray(item.notifications)) item.notifications = [];
+    item.notifications.push({
+      id: `moderation-${crypto.randomUUID()}`,
+      notificationType: 'moderation',
+      message,
+      timestamp: now,
+      read: false,
+    });
+  }
+  saveItems(items);
+  await postgresStore.commitRequest();
+
+  res.json({
+    success: true,
+    message: hide
+      ? 'Listing hidden. The poster and the students who reported it were notified.'
+      : 'Listing kept. The students who reported it were notified.',
+    report: moderationQueueEntry(item),
+  });
+});
+
+// The outcome a reporting student sees in their notifications (no admin note, no poster details).
+function reportOutcomeNotification(item, flag) {
+  return {
+    id: flag.id,
+    notificationType: 'report-outcome',
+    itemId: item.id,
+    itemTitle: item.title,
+    refCode: item.refCode,
+    outcome: flag.status,
+    message:
+      flag.status === 'upheld'
+        ? 'Thanks for your report. An admin reviewed this listing and removed it from campus listings.'
+        : 'Thanks for your report. An admin reviewed this listing and found that it follows the rules, so it stays up.',
+    timestamp: flag.reviewedAt,
+    read: Boolean(flag.outcomeRead),
+  };
+}
+function reviewedFlagsOf(item, userId) {
+  return listingFlags(item).filter(
+    (flag) => !isOpenFlag(flag) && flag.reviewedAt && !flag.outcomeDeleted && String(flag.userId) === String(userId)
+  );
+}
 
 // PATCH /api/items/:id - The reporter edits their own lost/found report in place.
 // Identity never changes: id, reference code (so the printed QR sticker keeps working),

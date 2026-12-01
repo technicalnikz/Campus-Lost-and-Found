@@ -1763,6 +1763,18 @@ test('a mutually-confirmed claim offers both sides one app review, then stops as
   });
   assert.equal(duplicateReviewResponse.status, 409);
 
+  // The admin list keeps the student format and adds what the review was about.
+  assert.equal((await fetch(`${baseUrl}/api/items/reviews`, { headers: { Cookie: ownerCookie } })).status, 403);
+  const adminCookie = await login('admin@cspc.edu.ph', adminPassword);
+  const adminReviews = await (await fetch(`${baseUrl}/api/items/reviews`, { headers: { Cookie: adminCookie } })).json();
+  const listed = adminReviews.reviews.find((review) => String(review.itemId) === String(found.id));
+  assert.equal(listed.rating, 5);
+  assert.equal(listed.comment, 'Smooth handover.');
+  assert.deepEqual(listed.tags, []);
+  assert.equal(listed.itemTitle, found.title);
+  assert.equal(listed.itemRefCode, found.refCode);
+  assert.deepEqual(adminReviews.tags, ['fast', 'easy', 'found_item', 'confusing', 'slow_response']);
+
   // The claimant hasn't reviewed yet, so they're still (correctly) asked.
   const claimantStillPendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, {
     headers: { Cookie: claimantCookie },
@@ -2961,6 +2973,105 @@ test('students flag a listing once each; it hides from every public view at the 
   assert.equal(new Set(stored.flags.map((entry) => entry.userId)).size, 3, 'one stored flag per account');
   const hideLog = stored.activityLog.find((entry) => entry.action === 'Hidden after community reports');
   assert.equal(hideLog.actorId, 'community', 'the activity log does not name the last flagger');
+});
+
+test('admins review reported listings: keep or hide, and the poster and reporters hear the outcome', async (t) => {
+  const itemsPath = path.join(dataDir, 'items.json');
+  const originalItems = fs.readFileSync(itemsPath);
+  t.after(() => fs.writeFileSync(itemsPath, originalItems));
+  const items = JSON.parse(originalItems);
+  const target = items.find((entry) => entry.refCode === 'CSPC-LF-2026-017');
+  Object.assign(target, { status: 'active', claimed: false, flags: [], hiddenByFlags: false, notifications: [] });
+  delete target.moderation;
+  fs.writeFileSync(itemsPath, JSON.stringify(items));
+
+  const ownerCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const adminCookie = await login('admin@cspc.edu.ph', adminPassword);
+  const reporters = [
+    await login('match.student@my.cspc.edu.ph', studentPassword),
+    await login('flag.student@my.cspc.edu.ph', studentPassword),
+    adminCookie,
+  ];
+  const request = (cookie, url, method = 'GET', body) =>
+    fetch(`${baseUrl}${url}`, {
+      method,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  const queue = async () => (await (await request(adminCookie, '/api/items/moderation/reports')).json());
+  const review = (cookie, decision, note) => request(cookie, `/api/items/${target.id}/moderation`, 'PATCH', { decision, note });
+  const feedHas = async (cookie) =>
+    (await (await request(cookie, '/api/items')).json()).items.some((item) => item.id === target.id);
+  const mine = async () =>
+    (await (await request(ownerCookie, '/api/items?type=mine')).json()).items.find((item) => item.id === target.id);
+  const notifications = async (cookie) => (await (await request(cookie, '/api/items/my-notifications')).json()).notifications;
+
+  assert.equal((await request(reporters[0], '/api/items/moderation/reports')).status, 403, 'students cannot see the queue');
+  assert.equal((await review(reporters[0], 'hide')).status, 403, 'students cannot decide');
+
+  // One report: the listing stays up but is in the queue, without the reporter's account.
+  await request(reporters[0], `/api/items/${target.id}/flags`, 'POST', { reason: 'scam', note: 'Asked for GCash first' });
+  let entry = (await queue()).reports.find((report) => report.id === target.id);
+  assert.equal(entry.reportCount, 1);
+  assert.equal(entry.hidden, false);
+  assert.deepEqual(entry.reasons, { scam: 1 });
+  assert.deepEqual(Object.keys(entry.notes[0]).sort(), ['createdAt', 'note', 'reason'], 'no reporter identity in the queue');
+  assert.equal(await feedHas(reporters[1]), true);
+
+  // Three reports: hidden while it waits for review; the poster sees "pending".
+  await request(reporters[1], `/api/items/${target.id}/flags`, 'POST', { reason: 'spam' });
+  await request(reporters[2], `/api/items/${target.id}/flags`, 'POST', { reason: 'scam' });
+  entry = (await queue()).reports.find((report) => report.id === target.id);
+  assert.equal(entry.hidden, true);
+  assert.equal(entry.reportCount, 3);
+  assert.equal((await mine()).ownerSummary.review, 'pending');
+
+  assert.equal((await review(adminCookie, 'remove')).status, 400, 'only keep or hide');
+
+  // Keep: visible again, reports dismissed, everyone told.
+  const kept = await review(adminCookie, 'keep', 'Checked with the SAO, this is a real report.');
+  assert.equal(kept.status, 200);
+  assert.equal(await feedHas(reporters[1]), true, 'kept listings are public again');
+  assert.equal((await queue()).reports.some((report) => report.id === target.id), false, 'no longer waiting');
+  assert.equal((await queue()).reviewed.find((report) => report.id === target.id).review.status, 'kept');
+  const ownerNote = (await notifications(ownerCookie)).find((n) => n.notificationType === 'moderation');
+  assert.match(ownerNote.message, /visible on campus listings again/);
+  assert.match(ownerNote.message, /Checked with the SAO/, "the poster gets the admin's note");
+  assert.equal((await mine()).ownerSummary.alertCount, 0, 'review notices are not counted as finder alerts');
+  const outcome = (await notifications(reporters[0])).find((n) => n.notificationType === 'report-outcome');
+  assert.equal(outcome.outcome, 'dismissed');
+  assert.equal(outcome.read, false);
+  assert.doesNotMatch(outcome.message, /SAO/, 'reporters do not get the note meant for the poster');
+  const viewerCard = (await (await request(reporters[0], '/api/items')).json()).items.find((item) => item.id === target.id);
+  assert.equal(viewerCard.viewerReportReviewed, true);
+
+  // The same student cannot report it again, so one person cannot re-hide it.
+  const again = await request(reporters[0], `/api/items/${target.id}/flags`, 'POST', { reason: 'spam' });
+  assert.equal((await again.json()).alreadyFlagged, true);
+  assert.equal(await feedHas(reporters[1]), true);
+  assert.equal((await review(adminCookie, 'keep')).status, 409, 'nothing to keep');
+
+  // Reporters can mark the outcome read and delete it.
+  const reference = { kind: 'flag', recordId: String(target.id), id: outcome.id };
+  assert.equal((await (await request(reporters[0], '/api/items/notifications/read', 'PATCH', { notificationIds: [reference] })).json()).updatedCount, 1);
+  assert.equal((await notifications(reporters[0])).find((n) => n.id === outcome.id).read, true);
+  assert.equal((await (await request(reporters[0], '/api/items/notifications', 'DELETE', { notificationIds: [reference] })).json()).deletedCount, 1);
+  assert.equal((await notifications(reporters[0])).some((n) => n.id === outcome.id), false);
+
+  // Hide (reversing the earlier decision): out of public views, poster sees "removed".
+  assert.equal((await review(adminCookie, 'hide', 'Duplicate of another post.')).status, 200);
+  assert.equal(await feedHas(reporters[1]), false);
+  assert.equal((await fetch(`${baseUrl}/api/items/${target.id}`)).status, 404);
+  const removed = await mine();
+  assert.equal(removed.ownerSummary.review, 'removed');
+  assert.equal(Object.hasOwn(removed, 'moderation'), false, 'the review record stays on the admin side');
+  const hiddenNote = (await notifications(ownerCookie)).filter((n) => n.notificationType === 'moderation')[0];
+  assert.match(hiddenNote.message, /hid it from campus listings/);
+
+  const stored = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).find((item) => item.id === target.id);
+  assert.ok(stored.flags.every((flag) => flag.status === 'dismissed'), 'earlier reports keep their outcome');
+  assert.ok(stored.activityLog.some((log) => log.action === 'Hidden after admin review'));
+  assert.ok(stored.activityLog.some((log) => log.action === 'Kept after admin review'));
 });
 
 test('editing a report keeps its identity, QR and alerts, swaps the photo, and re-checks matches on save', async (t) => {

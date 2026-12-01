@@ -921,7 +921,7 @@ function renderItemsGrid(items) {
       const pillTone = statusKey === 'returned' ? 'claimed' : item.type === 'found' ? 'found' : 'lost';
       const helperText = {
         returned: 'Returned to owner',
-        hidden: 'Hidden from listings',
+        hidden: item.ownerSummary?.review === 'removed' ? 'Hidden by an admin' : 'Hidden — under admin review',
         archived: 'Archived',
         waiting: 'Unclaimed — ready to claim',
         looking: 'Searching for item',
@@ -954,10 +954,20 @@ function renderItemsGrid(items) {
       // Signed-in students can report someone else's lost/found listing (community flags).
       // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
       const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
+      // Icon and word are separate spans: CSS reserves the width of the longer "⚑ Reported"
+      // in both states, and a footer too narrow for the word keeps just the ⚑ icon, so the
+      // action always stays on the same line as the QR button (see .listing-footer in home.css).
+      const flagLabelHtml = (word, extraClass = '') =>
+        `<span class="listing-flag-label${extraClass}"${extraClass ? ' aria-hidden="true"' : ''}><span class="listing-flag-icon" aria-hidden="true">⚑</span><span class="listing-flag-text">${word}</span></span>`;
+      // The visible label plus an invisible "Reported" in the same grid cell.
+      const flagLabel = (word) => flagLabelHtml(word) + flagLabelHtml('Reported', ' listing-flag-reserve');
+      const reportedHint = item.viewerReportReviewed
+        ? 'You reported this listing. An admin reviewed it.'
+        : 'You reported this listing. An admin will review it.';
       const flagBtnHtml = canFlag
         ? item.viewerFlagged
-          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing">⚑ Reported</button>'
-          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}">⚑ Report</button>`
+          ? `<button type="button" class="btn-sm listing-flag-btn" disabled title="${reportedHint}" aria-label="${reportedHint}">${flagLabel('Reported')}</button>`
+          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" title="Report this listing" aria-label="Report this listing: ${escapeHtml(item.title)}">${flagLabel('Report')}</button>`
         : '';
       // The muted "Report" link sits at the end of the status row (the same slot the owner
       // counters use in My Reports), so it never needs a row of its own.
@@ -1059,7 +1069,7 @@ const LISTING_STATUS = {
   looking: { label: 'Looking', hint: 'The owner is still looking for this item' },
   waiting: { label: 'Waiting for owner', hint: 'Found and waiting for its owner to claim it' },
   returned: { label: 'Returned', hint: 'Returned to its owner — this report is closed' },
-  hidden: { label: 'Hidden', hint: 'Hidden after reports from several students — not shown on campus listings' },
+  hidden: { label: 'Hidden', hint: 'Not shown on campus listings after reports from students. An admin reviews every report.' },
   archived: { label: 'Archived', hint: 'Archived — hidden from the campus listing' },
 };
 
@@ -4064,7 +4074,7 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
               <span class="notification-select-box">
                 <input class="notification-select" type="checkbox" value="${escapeHtml(
                   JSON.stringify({
-                    kind: n.notificationType === 'claim' ? 'claim' : 'item',
+                    kind: n.notificationType === 'claim' ? 'claim' : n.notificationType === 'report-outcome' ? 'flag' : 'item',
                     recordId: String(n.notificationType === 'claim' ? n.claimId : n.itemId),
                     id: String(n.id),
                   })
@@ -4073,8 +4083,10 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
               </span>
               <span class="visually-hidden">Select notification</span>
             </label>
-            <span class="notif-title-icon" aria-hidden="true">🏷️</span>
-            <strong>${n.itemTitle || n.refCode}</strong>
+            <span class="notif-title-icon" aria-hidden="true">${
+              n.notificationType === 'moderation' || n.notificationType === 'report-outcome' ? '🛡️' : '🏷️'
+            }</span>
+            <strong>${escapeHtml(n.itemTitle || n.refCode || 'Listing')}</strong>
           </div>
           <span class="notif-time">${new Date(n.timestamp).toLocaleString()}</span>
         </div>
@@ -4084,14 +4096,18 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
               ? 'Possible match—not confirmed'
               : n.notificationType === 'claim'
                 ? 'Claim request update'
-                : 'Lost & Found alert'
+                : n.notificationType === 'moderation'
+                  ? 'Listing review'
+                  : n.notificationType === 'report-outcome'
+                    ? 'Report reviewed'
+                    : 'Lost & Found alert'
           }</span>
           ${
             n.notificationType === 'match'
               ? `<p class="notif-msg">Found item: ${escapeHtml(n.matchItemTitle || n.matchRefCode || 'Found item')} ${n.matchRefCode ? `(${escapeHtml(n.matchRefCode)})` : ''}</p>
                ${n.matchLocation ? `<p class="notif-msg">Reported location: ${escapeHtml(n.matchLocation)}</p>` : ''}
                <p class="notif-msg">${escapeHtml(n.message)}</p>`
-              : n.notificationType === 'claim'
+              : ['claim', 'moderation', 'report-outcome'].includes(n.notificationType)
                 ? `<p class="notif-msg">${escapeHtml(n.message)}</p>`
                 : `<p class="notif-msg">📍 <em>${escapeHtml(n.locationFound || 'Location not specified')}</em></p>
                    <p class="notif-msg">💬 ${escapeHtml(n.message)}</p>

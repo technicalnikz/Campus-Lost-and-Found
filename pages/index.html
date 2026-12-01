@@ -966,7 +966,7 @@
     </div>
 
     <!-- DELETE CONFIRMATION MODAL -->
-    <!-- REPORT A LISTING (community flag). Hidden automatically once several students report it. -->
+    <!-- REPORT A LISTING (community flag). Goes to the admin review queue; hidden early once several students report it. -->
     <div class="slip-overlay" id="flagListingModal" data-close="closeFlagListingModal">
       <div class="modal-card modal-card--md" role="dialog" aria-modal="true" aria-labelledby="flagListingTitle">
         <div class="modal-header">
@@ -1010,7 +1010,8 @@
             <textarea id="flagListingNote" rows="2" maxlength="300"></textarea>
           </div>
           <p class="flag-listing-privacy">
-            The poster won't see who reported it. Listings reported by several students are hidden automatically.
+            An admin reviews every report, and you'll get a notification with the outcome. The poster won't see
+            who reported it. A listing reported by several students is hidden while it waits for review.
           </p>
           <p class="modal-alert" id="flagListingError" role="alert" hidden></p>
           <div class="modal-actions">

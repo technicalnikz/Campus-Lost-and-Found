@@ -6,9 +6,17 @@ let dashboardRange = 'all';
 let adminItems = [];
 let claimRequests = [];
 let adminClaimsSignature = null;
+let adminReports = [];
+let adminReviewedReports = [];
+let adminReportsSignature = null;
 let appReviews = [];
 let appReviewsAverage = 0;
 let adminReviewsSignature = null;
+// Feedback & ratings view: the tag order the student form uses (sent by the API), the
+// current page, and whether the tag filter's options have been built.
+let reviewTagOrder = [];
+let feedbackPage = 1;
+const feedbackPerPage = 15;
 let adminRefreshInProgress = false;
 let adminItemsSignature = null;
 let actionConfirmResolver = null;
@@ -103,6 +111,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   refreshAdminItems();
   refreshStudentBelongings();
   refreshAdminClaims();
+  refreshAdminReports();
   refreshAdminReviews();
   refreshAdminUsers();
   refreshBlockedEmails();
@@ -111,6 +120,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshAdminItems();
     refreshStudentBelongings();
     refreshAdminClaims();
+    refreshAdminReports();
     refreshAdminReviews();
   }, 20000);
 
@@ -187,6 +197,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('cancelDeleteUser').addEventListener('click', closeDeleteUserModal);
   document.getElementById('blockEmailForm').addEventListener('submit', blockEmail);
   document.getElementById('selectAllItems').addEventListener('change', toggleSelectAllVisible);
+  // Feedback & ratings filters: any change goes back to the first page.
+  ['feedbackSearch', 'feedbackFilterRating', 'feedbackFilterTag', 'feedbackFilterRole', 'feedbackFilterDate', 'feedbackSort'].forEach(
+    (id) => {
+      document.getElementById(id).addEventListener(id === 'feedbackSearch' ? 'input' : 'change', () => {
+        feedbackPage = 1;
+        renderFeedbackView();
+      });
+    }
+  );
   document.getElementById('adminFilterDate').addEventListener('change', () => {
     adminCurrentPage = 1;
     renderItemsTable();
@@ -500,12 +519,15 @@ async function refreshAdminReviews() {
     adminReviewsSignature = nextSignature;
     appReviews = data.reviews;
     appReviewsAverage = data.average || 0;
+    if (Array.isArray(data.tags) && data.tags.length) reviewTagOrder = data.tags;
     renderAppReviews();
+    renderFeedbackView();
   } catch (error) {
     // Keep the last review snapshot when the API is temporarily unavailable.
   }
 }
 
+// Same labels as the student form's tag buttons (pages/index.html, #appReviewTags).
 const REVIEW_TAG_LABELS = {
   fast: 'Fast',
   easy: 'Easy to use',
@@ -513,6 +535,213 @@ const REVIEW_TAG_LABELS = {
   confusing: 'Confusing',
   slow_response: 'Slow response',
 };
+const NEGATIVE_REVIEW_TAGS = new Set(['confusing', 'slow_response']);
+// review.role: "claimant" claimed the found item (its owner); "reporter" posted it (the finder).
+const REVIEW_ROLE_LABELS = { claimant: 'Owner', reporter: 'Finder' };
+
+function reviewTags() {
+  return reviewTagOrder.length ? reviewTagOrder : Object.keys(REVIEW_TAG_LABELS);
+}
+function starText(rating) {
+  return '★'.repeat(rating) + '☆'.repeat(5 - rating);
+}
+
+// ── Feedback & ratings view ──────────────────────────────────────────────
+function feedbackFilters() {
+  return {
+    search: document.getElementById('feedbackSearch').value.trim().toLowerCase(),
+    rating: document.getElementById('feedbackFilterRating').value,
+    tag: document.getElementById('feedbackFilterTag').value,
+    role: document.getElementById('feedbackFilterRole').value,
+    days: document.getElementById('feedbackFilterDate').value,
+    sort: document.getElementById('feedbackSort').value,
+  };
+}
+
+function filteredFeedback() {
+  const { search, rating, tag, role, days, sort } = feedbackFilters();
+  const since = days ? Date.now() - Number(days) * 24 * 60 * 60 * 1000 : 0;
+  const list = appReviews.filter((review) => {
+    if (rating && review.rating !== Number(rating)) return false;
+    if (tag && !(review.tags || []).includes(tag)) return false;
+    if (role && review.role !== role) return false;
+    if (since && !(Date.parse(review.createdAt) >= since)) return false;
+    if (search) {
+      const haystack = [review.comment, review.userName, review.itemTitle, review.itemRefCode, ...(review.tags || []).map((t) => REVIEW_TAG_LABELS[t] || t)]
+        .join(' ')
+        .toLowerCase();
+      if (!haystack.includes(search)) return false;
+    }
+    return true;
+  });
+  const byDate = (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt);
+  const sorters = {
+    newest: byDate,
+    oldest: (a, b) => -byDate(a, b),
+    highest: (a, b) => b.rating - a.rating || byDate(a, b),
+    lowest: (a, b) => a.rating - b.rating || byDate(a, b),
+  };
+  return list.sort(sorters[sort] || byDate);
+}
+
+// The rating and tag summaries double as filters: clicking a row filters the list to it
+// (clicking the active row again clears that filter).
+function setFeedbackFilter(kind, value) {
+  const select = document.getElementById(kind === 'rating' ? 'feedbackFilterRating' : 'feedbackFilterTag');
+  select.value = select.value === String(value) ? '' : String(value);
+  feedbackPage = 1;
+  renderFeedbackView();
+}
+
+function clearFeedbackFilters() {
+  ['feedbackSearch', 'feedbackFilterRating', 'feedbackFilterTag', 'feedbackFilterRole', 'feedbackFilterDate'].forEach((id) => {
+    document.getElementById(id).value = '';
+  });
+  document.getElementById('feedbackSort').value = 'newest';
+  feedbackPage = 1;
+  renderFeedbackView();
+}
+
+function changeFeedbackPage(page) {
+  feedbackPage = page;
+  renderFeedbackView();
+  document.getElementById('feedbackTableCard').scrollIntoView({ block: 'start', behavior: 'smooth' });
+}
+
+function feedbackBarsHtml(kind, entries, active) {
+  const peak = Math.max(1, ...entries.map((entry) => entry.count));
+  return entries
+    .map(
+      ({ value, label, ariaLabel, count, tone }) => `
+        <button type="button" class="breakdown-row feedback-bar${String(active) === String(value) ? ' is-active' : ''}${tone ? ` is-${tone}` : ''}"
+          data-action="setFeedbackFilter" data-args="${actionArgs(kind, value)}"
+          aria-pressed="${String(active) === String(value)}" aria-label="${escHtml(ariaLabel || label)}: ${count}. Show only these">
+          <span class="breakdown-label">${escHtml(label)}</span>
+          <span class="breakdown-rail"><span class="breakdown-fill" style="--w:${(count / peak).toFixed(3)}"></span></span>
+          <span class="breakdown-count">${count}</span>
+        </button>`
+    )
+    .join('');
+}
+
+function renderFeedbackView() {
+  const body = document.getElementById('adminFeedbackBody');
+  if (!body) return;
+  const tags = reviewTags();
+
+  // Tag filter options follow the student form's tags (built once, kept on refresh).
+  const tagSelect = document.getElementById('feedbackFilterTag');
+  if (tagSelect.options.length !== tags.length + 1) {
+    const current = tagSelect.value;
+    tagSelect.innerHTML =
+      '<option value="">All tags</option>' +
+      tags.map((tag) => `<option value="${escHtml(tag)}">${escHtml(REVIEW_TAG_LABELS[tag] || tag)}</option>`).join('');
+    tagSelect.value = tags.includes(current) ? current : '';
+  }
+
+  // Summary of every review (not just the filtered ones).
+  const total = appReviews.length;
+  const average = total ? appReviews.reduce((sum, review) => sum + review.rating, 0) / total : 0;
+  document.getElementById('feedbackAverage').innerHTML = total
+    ? `<div class="reviews-average">
+         <span class="reviews-average-value">${average.toFixed(1)}</span>
+         <span class="reviews-average-stars" aria-label="${average.toFixed(1)} out of 5 stars">${starText(Math.round(average))}</span>
+       </div>
+       <p class="kpi-sub">from ${total} review${total === 1 ? '' : 's'}</p>
+       <dl class="feedback-stats">
+         <div><dt>Rated 4 or 5 stars</dt><dd>${Math.round((appReviews.filter((r) => r.rating >= 4).length / total) * 100)}%</dd></div>
+         <div><dt>With a comment</dt><dd>${appReviews.filter((r) => r.comment).length}</dd></div>
+         <div><dt>Latest review</dt><dd>${escHtml(relativeTime(appReviews[0].createdAt) || '—')}</dd></div>
+       </dl>`
+    : '<p class="viz-empty">No reviews submitted yet.</p>';
+  const { rating: activeRating, tag: activeTag } = feedbackFilters();
+  document.getElementById('feedbackRatingBars').innerHTML = feedbackBarsHtml(
+    'rating',
+    [5, 4, 3, 2, 1].map((stars) => ({
+      value: stars,
+      label: starText(stars),
+      ariaLabel: `${stars} star${stars === 1 ? '' : 's'}`,
+      count: appReviews.filter((review) => review.rating === stars).length,
+    })),
+    activeRating
+  );
+  document.getElementById('feedbackTagBars').innerHTML = feedbackBarsHtml(
+    'tag',
+    tags.map((tag) => ({
+      value: tag,
+      label: REVIEW_TAG_LABELS[tag] || tag,
+      count: appReviews.filter((review) => (review.tags || []).includes(tag)).length,
+      tone: NEGATIVE_REVIEW_TAGS.has(tag) ? 'negative' : 'positive',
+    })),
+    activeTag
+  );
+
+  // Filtered, sorted, paginated list.
+  const filters = feedbackFilters();
+  const filtering = Boolean(filters.search || filters.rating || filters.tag || filters.role || filters.days);
+  const list = filteredFeedback();
+  const totalPages = Math.max(1, Math.ceil(list.length / feedbackPerPage));
+  feedbackPage = Math.min(Math.max(1, feedbackPage), totalPages);
+  const start = (feedbackPage - 1) * feedbackPerPage;
+  const page = list.slice(start, start + feedbackPerPage);
+
+  document.getElementById('feedbackResultCount').textContent = filtering
+    ? `${list.length} of ${total} review${total === 1 ? '' : 's'} match`
+    : `${total} review${total === 1 ? '' : 's'}`;
+  document.getElementById('feedbackClearFilters').hidden = !filtering && filters.sort === 'newest';
+  document.getElementById('feedbackTableCard').hidden = !list.length;
+  const empty = document.getElementById('feedbackEmptyState');
+  empty.hidden = list.length > 0;
+  document.getElementById('feedbackEmptyTitle').textContent = total ? 'No feedback matches these filters' : 'No feedback yet';
+  document.getElementById('feedbackEmptyText').textContent = total
+    ? 'Try another rating, tag or date, or clear the filters.'
+    : 'Reviews appear here after students confirm a returned item.';
+
+  body.innerHTML = page
+    .map((review) => {
+      const tagChips = (review.tags || [])
+        .map(
+          (tag) =>
+            `<span class="feedback-tag is-${NEGATIVE_REVIEW_TAGS.has(tag) ? 'negative' : 'positive'}">${escHtml(REVIEW_TAG_LABELS[tag] || tag)}</span>`
+        )
+        .join('');
+      const item = review.itemTitle
+        ? `${escHtml(review.itemTitle)}<small>${escHtml(review.itemRefCode || '')}</small>`
+        : '<span class="report-muted">Item no longer available</span>';
+      return `
+        <tr>
+          <td class="feedback-rating">
+            <span class="feedback-stars" aria-hidden="true">${starText(review.rating)}</span>
+            <span class="feedback-rating-num">${review.rating}/5</span>
+            <span class="feedback-sr">${review.rating} out of 5 stars</span>
+          </td>
+          <td class="feedback-text">
+            ${review.comment ? `<p class="feedback-comment">${escHtml(review.comment)}</p>` : '<span class="report-muted">No comment</span>'}
+            ${tagChips ? `<div class="feedback-tags">${tagChips}</div>` : ''}
+          </td>
+          <td class="td-title">${escHtml(review.userName || 'A student')}<small>${escHtml(REVIEW_ROLE_LABELS[review.role] || '')}</small></td>
+          <td class="td-title">${item}</td>
+          <td class="feedback-date">${escHtml(formatDate(review.createdAt))}<small>${escHtml(relativeTime(review.createdAt))}</small></td>
+        </tr>`;
+    })
+    .join('');
+
+  const summary = document.getElementById('feedbackPaginationSummary');
+  const controls = document.getElementById('feedbackPaginationControls');
+  summary.textContent = list.length
+    ? `Showing ${start + 1} to ${Math.min(start + feedbackPerPage, list.length)} of ${list.length}`
+    : '';
+  controls.innerHTML =
+    totalPages <= 1
+      ? ''
+      : `<button type="button" class="pagination-button" data-action="changeFeedbackPage" data-args="${actionArgs(feedbackPage - 1)}" ${feedbackPage === 1 ? 'disabled' : ''}>Previous</button>
+         ${Array.from({ length: totalPages }, (_, index) => {
+           const number = index + 1;
+           const active = number === feedbackPage;
+           return `<button type="button" class="pagination-button${active ? ' active' : ''}" data-action="changeFeedbackPage" data-args="${actionArgs(number)}" aria-label="Page ${number}"${active ? ' aria-current="page"' : ''}>${number}</button>`;
+         }).join('')}
+         <button type="button" class="pagination-button" data-action="changeFeedbackPage" data-args="${actionArgs(feedbackPage + 1)}" ${feedbackPage === totalPages ? 'disabled' : ''}>Next</button>`;
+}
 
 function renderAppReviews() {
   const ratingBox = document.getElementById('reviewsRatingBox');
@@ -542,12 +771,14 @@ function renderAppReviews() {
     .slice(0, 6)
     .map((review) => {
       const tagLabels = (review.tags || []).map((tag) => REVIEW_TAG_LABELS[tag] || tag);
+      const meta = [REVIEW_ROLE_LABELS[review.role], review.itemTitle, relativeTime(review.createdAt)].filter(Boolean);
       return `
         <div class="reviews-row">
           <div class="reviews-row-top">
-            <span class="reviews-row-stars" aria-hidden="true">${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}</span>
+            <span class="reviews-row-stars" aria-label="${review.rating} out of 5 stars">${'★'.repeat(review.rating)}${'☆'.repeat(5 - review.rating)}</span>
             <span class="reviews-row-name">${escHtml(review.userName || 'A user')}</span>
           </div>
+          ${meta.length ? `<p class="reviews-row-meta">${meta.map(escHtml).join(' · ')}</p>` : ''}
           ${review.comment ? `<p class="reviews-row-comment">${escHtml(review.comment)}</p>` : ''}
           ${tagLabels.length ? `<p class="reviews-row-tags">${tagLabels.map(escHtml).join(' · ')}</p>` : ''}
         </div>`;
@@ -720,6 +951,8 @@ const ADMIN_VIEWS = {
   dashboard: 'tabDashboard',
   items: 'tabItems',
   claims: 'tabClaimQueue',
+  feedback: 'tabFeedback',
+  reports: 'tabReports',
   broadcast: 'tabBroadcast',
   belongings: 'tabBelongings',
   users: 'tabUsers',
@@ -739,6 +972,7 @@ function showAdminView(name) {
   });
   syncSidebar();
   if (name === 'users') renderAdminUsers();
+  if (name === 'feedback') renderFeedbackView();
   if (name === 'messenger') loadMessengerPanel();
   // The address follows the view so a refresh or a shared link opens the same place.
   // history.state is kept: the dashboard back guard stores its marker there.
@@ -1581,6 +1815,132 @@ async function deleteClaim(id, itemTitle) {
   }
 }
 
+// ── Reported listings: student reports waiting for an admin decision ──────
+const REPORT_REASON_LABELS = {
+  scam: 'Fake post or scam',
+  spam: 'Spam',
+  duplicate: 'Duplicate',
+  inappropriate: 'Inappropriate',
+  other: 'Something else',
+};
+
+async function refreshAdminReports() {
+  try {
+    const response = await adminFetch('/api/items/moderation/reports', { cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.success) return;
+    const nextSignature = JSON.stringify([data.reports, data.reviewed]);
+    if (nextSignature === adminReportsSignature) return;
+    adminReportsSignature = nextSignature;
+    adminReports = data.reports || [];
+    adminReviewedReports = data.reviewed || [];
+    renderReportQueue();
+  } catch (error) {
+    // Keep the last snapshot when the API is temporarily unavailable.
+  }
+}
+
+function reportListingCell(report) {
+  const type = report.type === 'found' ? 'Found' : 'Lost';
+  const meta = [report.refCode, type, `posted by ${report.posterName || 'Unknown'}`].filter(Boolean).join(' · ');
+  return `<td class="td-title">${escHtml(report.title || 'Listing')}<small>${escHtml(meta)}</small></td>`;
+}
+
+function renderReportQueue() {
+  setCount('countReports', adminReports.length);
+  const body = document.getElementById('adminReportsBody');
+  const empty = document.getElementById('adminReportsEmptyState');
+  if (!body || !empty) return;
+  empty.hidden = adminReports.length > 0;
+  document.getElementById('adminReportsTable').closest('.admin-table-card').hidden = !adminReports.length;
+  body.innerHTML = adminReports
+    .map((report) => {
+      const reasons = Object.entries(report.reasons || {})
+        .sort((a, b) => b[1] - a[1])
+        .map(
+          ([reason, count]) =>
+            `<span class="report-reason">${escHtml(REPORT_REASON_LABELS[reason] || reason)}${count > 1 ? ` ×${count}` : ''}</span>`
+        )
+        .join('');
+      const notes = report.notes.length
+        ? `<ul class="report-notes">${report.notes
+            .slice(0, 3)
+            .map((entry) => `<li>“${escHtml(entry.note)}”</li>`)
+            .join('')}</ul>${report.notes.length > 3 ? `<small>+${report.notes.length - 3} more</small>` : ''}`
+        : '<span class="report-muted">No notes</span>';
+      const status = report.hidden
+        ? '<span class="badge admin-status-rejected">Hidden</span><small>Waiting for your review</small>'
+        : '<span class="badge admin-status-pending">Visible</span>';
+      const count = `${report.reportCount} student${report.reportCount === 1 ? '' : 's'}`;
+      return `
+        <tr>
+          ${reportListingCell(report)}
+          <td><strong class="report-count">${count}</strong><div class="report-reasons">${reasons}</div><small>Last report ${escHtml(relativeTime(report.lastReportedAt))}</small></td>
+          <td>${notes}</td>
+          <td class="report-status">${status}</td>
+          <td class="reported-actions">
+            <button class="action-btn action-btn-restore" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'keep')}">Keep listing</button>
+            <button class="action-btn action-btn-delete" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'hide')}">Hide listing</button>
+          </td>
+        </tr>`;
+    })
+    .join('');
+
+  const reviewedBody = document.getElementById('adminReviewedBody');
+  const showReviewed = adminReviewedReports.length > 0;
+  document.getElementById('reviewedReportsHeading').hidden = !showReviewed;
+  document.getElementById('adminReviewedCard').hidden = !showReviewed;
+  reviewedBody.innerHTML = adminReviewedReports
+    .map((report) => {
+      const removed = report.review?.status === 'removed';
+      const decision = removed
+        ? '<span class="badge admin-status-rejected">Hidden</span>'
+        : '<span class="badge badge-claimed">Kept</span>';
+      const action = removed
+        ? `<button class="action-btn action-btn-restore" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'keep')}">Show again</button>`
+        : `<button class="action-btn action-btn-delete" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'hide')}">Hide listing</button>`;
+      return `
+        <tr>
+          ${reportListingCell(report)}
+          <td>${decision}${report.review?.note ? `<small>“${escHtml(report.review.note)}”</small>` : ''}</td>
+          <td>${escHtml(relativeTime(report.review?.reviewedAt))}<small>by ${escHtml(report.review?.reviewerName || 'Admin')}</small></td>
+          <td>${action}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+async function reviewReportedListing(id, decision) {
+  const report = [...adminReports, ...adminReviewedReports].find((entry) => String(entry.id) === String(id));
+  const title = report?.title || 'this listing';
+  const hide = decision === 'hide';
+  const pending = Boolean(report && report.reportCount);
+  let message;
+  if (hide) message = `Hide "${title}" from campus listings? The poster can still see it in My Reports and will be told why.`;
+  else if (pending)
+    message = `Keep "${title}" up and dismiss its reports?${report.hidden ? ' It becomes visible on campus listings again.' : ''}`;
+  else message = `Make "${title}" visible on campus listings again?`;
+  const choice = await openActionConfirm(hide ? 'Hide listing' : pending ? 'Keep listing' : 'Show listing again', message, {
+    noteLabel: 'Message to the poster',
+    confirmLabel: hide ? 'Hide listing' : pending ? 'Keep listing' : 'Show again',
+  });
+  if (!choice) return;
+  try {
+    const response = await adminFetch(`/api/items/${encodeURIComponent(id)}/moderation`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, note: choice.note || '' }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.message || 'Could not save the decision.');
+    showToast(data.message);
+    adminReportsSignature = null;
+    await Promise.all([refreshAdminReports(), refreshAdminItems()]);
+  } catch (error) {
+    showToast(error.message || 'Could not save the decision.', 'error');
+  }
+}
+
 // key is a property name, or a function that reads the label from an item.
 function countValues(items, key) {
   const read = typeof key === 'function' ? key : (item) => item[key];
@@ -1655,8 +2015,12 @@ function renderItemsTable() {
       const itemClaims = claimRequests.filter((claim) => String(claim.itemId) === String(item.id));
       const pendingClaim = itemClaims.find((claim) => claim.status === 'pending');
       const latestClaim = itemClaims[0];
+      // Hidden after student reports: link straight to the review queue.
+      const hiddenBadge = item.ownerSummary?.hidden
+        ? ' <a class="badge admin-status-rejected" href="#reports" title="Hidden after student reports. Review it in Reported listings.">Hidden</a>'
+        : '';
       const itemStatus =
-        item.status === 'archived'
+        (item.status === 'archived'
           ? '<span class="badge badge-archived">Archived</span>'
           : item.claimed || item.status === 'claimed'
             ? '<span class="badge badge-claimed">Claimed</span>'
@@ -1664,7 +2028,7 @@ function renderItemsTable() {
               ? '<span class="badge admin-status-pending">Pending</span>'
               : latestClaim?.status === 'rejected'
                 ? '<span class="badge admin-status-rejected">Rejected · Available</span>'
-                : statusBadge(item.status);
+                : statusBadge(item.status)) + hiddenBadge;
       const reporterValues = [
         ...new Set([item.reporterName, item.reporterContact].filter((value) => value && value !== '—')),
       ];
@@ -1904,17 +2268,25 @@ function updateBulkToolbar() {
   selectAll.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleAdminItems.length;
 }
 
-function openActionConfirm(title, message) {
+// With options.noteLabel the dialog also shows an optional note field, and resolves to
+// { note } instead of true. options.confirmLabel renames the confirm button.
+function openActionConfirm(title, message, options = {}) {
   return new Promise((resolve) => {
     const modal = document.getElementById('actionConfirmModal');
     const confirmButton = document.getElementById('confirmActionConfirm');
+    const noteField = document.getElementById('actionConfirmNoteField');
+    const note = document.getElementById('actionConfirmNote');
     document.getElementById('actionConfirmTitle').textContent = title;
     document.getElementById('actionConfirmMsg').textContent = message;
+    noteField.hidden = !options.noteLabel;
+    note.value = '';
+    if (options.noteLabel) document.getElementById('actionConfirmNoteLabel').firstChild.textContent = `${options.noteLabel} `;
+    confirmButton.textContent = options.confirmLabel || 'Continue';
     modal.classList.add('open');
     const finish = (value) => {
       modal.classList.remove('open');
       actionConfirmResolver = null;
-      resolve(value);
+      resolve(value && options.noteLabel ? { note: note.value.trim() } : value);
     };
     actionConfirmResolver = () => finish(false);
     confirmButton.onclick = () => finish(true);

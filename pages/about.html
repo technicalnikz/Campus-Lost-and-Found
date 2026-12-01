@@ -60,10 +60,14 @@
 
   <main class="about-content">
     <section class="about-section about-video-section" aria-labelledby="demo-video-title">
-      <div class="about-section-heading">
+      <div class="about-section-heading about-video-text">
         <p class="about-eyebrow">See it in action</p>
         <h2 id="demo-video-title">Watch the Back2You</h2>
         <p>A quick walkthrough of what Back2You is all about and how it helps the CSPC community report, find, and return lost belongings.</p>
+        <div class="about-hero-actions">
+          <a class="btn btn-primary" href="/index.html#items">Browse Items</a>
+          <a class="btn btn-outline" href="/index.html#report">Report an Item</a>
+        </div>
       </div>
       <div class="about-video-wrap">
         <video class="about-video" controls preload="metadata" poster="/cspc-logo.png">
@@ -74,28 +78,34 @@
     </section>
 
     <section class="about-section" aria-labelledby="using-title">
-      <div class="about-section-heading">
+      <div class="about-section-heading about-section-heading--wide">
         <p class="about-eyebrow">Simple process</p>
         <h2 id="using-title">How Back2You works</h2>
         <p>Back2You brings campus listings and item reports together in one place. Start by checking the listings; if you cannot find what you need, add a clear report so others can help.</p>
       </div>
-      <div class="about-card-grid">
-        <article class="about-card">
-          <span class="about-card-icon" aria-hidden="true">🔍</span>
-          <h3>1. Search the listings</h3>
+      <ol class="about-card-grid about-steps">
+        <li class="about-card about-step">
+          <div class="about-step-head">
+            <span class="about-step-num" aria-hidden="true">Step 1</span>
+          </div>
+          <h3><span class="visually-hidden">Step 1: </span>Search the listings</h3>
           <p>Browse lost and found items. Narrow results by item type, category, campus location, or status.</p>
-        </article>
-        <article class="about-card">
-          <span class="about-card-icon" aria-hidden="true">📝</span>
-          <h3>2. Report an item</h3>
+        </li>
+        <li class="about-card about-step">
+          <div class="about-step-head">
+            <span class="about-step-num" aria-hidden="true">Step 2</span>
+          </div>
+          <h3><span class="visually-hidden">Step 2: </span>Report an item</h3>
           <p>Choose whether you lost or found something. Add its name, category, campus location, description, and your contact details. Photos are optional and must be JPG, PNG, GIF, or WebP files no larger than 5 MB.</p>
-        </article>
-        <article class="about-card">
-          <span class="about-card-icon" aria-hidden="true">✅</span>
-          <h3>3. Verify and return it</h3>
+        </li>
+        <li class="about-card about-step">
+          <div class="about-step-head">
+            <span class="about-step-num" aria-hidden="true">Step 3</span>
+          </div>
+          <h3><span class="visually-hidden">Step 3: </span>Verify and return it</h3>
           <p>If a found listing may match your lost-item report, sign in to submit ownership details. Keep one identifying detail private so it can help confirm you're the real owner - a possible match alone is not proof, and campus administrators review every claim.</p>
-        </article>
-      </div>
+        </li>
+      </ol>
     </section>
 
       <section class="about-section" aria-labelledby="accounts-title">
@@ -104,7 +114,7 @@
           <h2 id="accounts-title">Extra ways to protect your belongings</h2>
           <p>Signing in unlocks private tools that are not part of the public lost-and-found list.</p>
         </div>
-        <div class="account-benefits">
+        <div class="account-benefits account-benefits--quad">
           <article class="benefit-row">
             <span class="benefit-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" focusable="false">
@@ -170,11 +180,13 @@
             </div>
           </article>
         </div>
-        <p class="account-note">
-          Student self-registration uses a CSPC student email ending in <strong>@my.cspc.edu.ph</strong>. Your password
-          must be at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a special
-          symbol.
-        </p>
+        <div class="account-note" role="note" aria-label="Account requirements">
+          <svg class="account-note-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"></circle><path d="M12 11v5M12 8h.01"></path></svg>
+          <div class="account-note-rules">
+            <p><span class="account-note-label">Student email</span>Student self-registration uses a CSPC student email ending in <strong>@my.cspc.edu.ph</strong>.</p>
+            <p><span class="account-note-label">Password</span>Your password must be at least 8 characters and include an uppercase letter, a lowercase letter, a number, and a special symbol.</p>
+          </div>
+        </div>
       </section>
 
       <section class="about-section about-guidance" aria-labelledby="guidance-title">
@@ -182,7 +194,7 @@
           <p class="about-eyebrow">Important to know</p>
           <h2 id="guidance-title">Before you report or claim an item</h2>
         </div>
-        <div class="account-benefits">
+        <div class="account-benefits account-benefits--pair">
           <article class="benefit-row">
             <span class="benefit-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" focusable="false">
