@@ -2365,7 +2365,7 @@ button.my-report-count:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 0.4rem;
+  column-gap: 0.5rem;
   min-height: 1.75rem;
 }
 :root #items .listing-card .listing-ref-line {
@@ -2373,39 +2373,14 @@ button.my-report-count:focus-visible {
   justify-self: start;
   max-width: 100%;
 }
-/* The footer is a size container so the code can size itself to the room it has. */
-:root #items .listing-card .listing-footer {
-  container-type: inline-size;
-}
 :root #items .listing-card .listing-ref-text {
   display: block;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* Full size (0.75rem) whenever it fits; in a narrow footer it steps down (to 0.5625rem at the very narrowest) so
-     the whole code still shows next to the QR button and a Report / Reported / Remove
-     action (about 7.4rem together; the narrowest footer is 209px, around 876px). 9.9em is the width of an 18-character code. */
-  font-size: clamp(0.5625rem, calc((100cqi - 7.4rem) / 9.9), 0.75rem);
-  letter-spacing: 0;
-  /* Last resort only (e.g. My Reports with both counters): shorten from the front, so
-     the shared "CSPC-LF-" prefix goes first. Right-to-left is only for where the "…"
-     goes; the code itself stays left-to-right (bdi). */
+  /* Right-to-left only for where the "…" goes; the code itself stays left-to-right (bdi). */
   direction: rtl;
   text-align: left;
-}
-/* The QR button never shrinks or clips its icon. */
-:root #items .listing-card .listing-qr-btn {
-  flex: none;
-  overflow: visible;
-}
-:root #items .listing-card .listing-qr-btn svg {
-  flex: none;
-  overflow: visible;
-}
-/* Report / Reported: the ⚑ starts at the button's padding (no gap in front of it); the
-   room reserved for "Reported" stays at the end, so both states keep one width. */
-:root #items .listing-card .listing-status-row .listing-flag-btn {
-  place-items: center start;
 }
 /* brand.css gives every element except .ref-code the DM Sans face, which would reach this
    inner <bdi>; keep the code monospace so every code is the same width. */
