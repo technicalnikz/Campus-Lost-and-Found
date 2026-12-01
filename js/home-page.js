@@ -982,7 +982,8 @@ function renderItemsGrid(items) {
       // Footer: the reference code as plain text with a QR icon button on the left, and the
       // card's action on the right (Report, Remove, or in My Reports the counters and "⋮" menu).
       // The status now lives in the pill at the top, so it is not repeated here.
-      const qrIconSvg = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4"/></svg>';
+      // Three finder squares plus a solid data block, so the icon reads as complete at 16px.
+      const qrIconSvg = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="5.5" y="5.5" width="2" height="2" fill="currentColor" stroke="none"/><rect x="16.5" y="5.5" width="2" height="2" fill="currentColor" stroke="none"/><rect x="5.5" y="16.5" width="2" height="2" fill="currentColor" stroke="none"/><path d="M14 14h3v3h-3zM18 14h3M21 14v3M14 18v3h3M18 18h3v3h-3z"/></svg>';
       const refFooterHtml = !item.refCode
         ? ''
         : `<span class="listing-ref-line"><span class="visually-hidden">Reference code: </span><span class="ref-code listing-ref-text" title="${escapeHtml(item.refCode)}"><bdi dir="ltr">${escapeHtml(item.refCode)}</bdi></span>${
