@@ -1945,21 +1945,21 @@ button.my-report-count:focus-visible {
 :root .listing-card .listing-status-row .listing-flag-btn {
   min-height: 1.5rem;
 }
-/* Same width in both states. The label and an invisible copy of the longest label
-   ("⚑ Reported") share one grid cell, so the button is always as wide as "Reported".
-   Otherwise a card whose footer only just fits "Report" wraps its row once the label
-   becomes "Reported", and its footer no longer lines up with the cards beside it. */
+/* Same width in both states. The label and an invisible "⚑ Reported"
+   (.listing-flag-reserve, same markup) share one grid cell, so the button is always as
+   wide as "Reported" and switching Report → Reported never changes the footer row. */
 :root .listing-card .listing-flag-btn {
   display: inline-grid;
   place-items: center end; /* right-aligned, like the footer it sits in */
 }
-:root .listing-card .listing-flag-btn > .listing-flag-label,
-:root .listing-card .listing-flag-btn::after {
+:root .listing-card .listing-flag-btn > .listing-flag-label {
+  display: inline-flex;
   grid-area: 1 / 1;
+  align-items: center;
+  gap: 0.25rem;
   white-space: nowrap;
 }
-:root .listing-card .listing-flag-btn::after {
-  content: '⚑ Reported';
+:root .listing-card .listing-flag-btn > .listing-flag-reserve {
   visibility: hidden;
 }
 /* Already reported: dashed outline, not clickable. */
@@ -2349,5 +2349,39 @@ button.my-report-count:focus-visible {
   .listing-qr-btn {
     width: 2rem;
     height: 2rem;
+  }
+}
+
+/* ── QR and Report on one line in every footer ──
+   The QR button and the Report / Reported action are the same height (1.75rem, 2rem
+   on phones) and centred in the row, so they share one horizontal line. The footer is a
+   size container: when it is narrower than the reference code + QR + "⚑ Reported" need
+   (about 245px: the 3-column grid at 1440px, 2 columns at 1100px, tablets, 320px
+   phones), the action keeps only its ⚑ icon instead of wrapping onto a second line.
+   Its name stays in the tooltip and aria-label. Both states shrink the same way, so
+   Report → Reported never moves anything. */
+:root #items .listing-card .listing-footer {
+  container: listing-footer / inline-size;
+}
+:root #items .listing-card .listing-status-row .listing-flag-btn {
+  min-height: 1.75rem;
+}
+@media (max-width: 599px) {
+  :root #items .listing-card .listing-status-row .listing-flag-btn {
+    min-height: 2rem;
+  }
+}
+@container listing-footer (max-width: 244px) {
+  :root #items .listing-card .listing-flag-text {
+    display: none;
+  }
+  :root #items .listing-card .listing-status-row .listing-flag-btn {
+    place-items: center;
+    min-width: 1.75rem;
+    padding-inline: 0.4rem;
+  }
+  /* Icon only: "Reported" gets a soft fill so the two states still look different. */
+  :root #items .listing-card .listing-status-row .listing-flag-btn:disabled {
+    background: color-mix(in srgb, var(--text-main) 8%, transparent);
   }
 }

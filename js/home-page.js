@@ -954,16 +954,20 @@ function renderItemsGrid(items) {
       // Signed-in students can report someone else's lost/found listing (community flags).
       // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
       const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
-      // The label sits in a span so CSS can reserve the width of the longer "⚑ Reported"
-      // in both states: Report and Reported cards then wrap their footer row the same way.
+      // Icon and word are separate spans: CSS reserves the width of the longer "⚑ Reported"
+      // in both states, and a footer too narrow for the word keeps just the ⚑ icon, so the
+      // action always stays on the same line as the QR button (see .listing-footer in home.css).
+      const flagLabelHtml = (word, extraClass = '') =>
+        `<span class="listing-flag-label${extraClass}"${extraClass ? ' aria-hidden="true"' : ''}><span class="listing-flag-icon" aria-hidden="true">⚑</span><span class="listing-flag-text">${word}</span></span>`;
+      // The visible label plus an invisible "Reported" in the same grid cell.
+      const flagLabel = (word) => flagLabelHtml(word) + flagLabelHtml('Reported', ' listing-flag-reserve');
+      const reportedHint = item.viewerReportReviewed
+        ? 'You reported this listing. An admin reviewed it.'
+        : 'You reported this listing. An admin will review it.';
       const flagBtnHtml = canFlag
         ? item.viewerFlagged
-          ? `<button type="button" class="btn-sm listing-flag-btn" disabled title="${
-              item.viewerReportReviewed ? 'You reported this listing. An admin reviewed it.' : 'You reported this listing. An admin will review it.'
-            }" aria-label="${
-              item.viewerReportReviewed ? 'You reported this listing. An admin reviewed it.' : 'You reported this listing. An admin will review it.'
-            }"><span class="listing-flag-label">⚑ Reported</span></button>`
-          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}"><span class="listing-flag-label">⚑ Report</span></button>`
+          ? `<button type="button" class="btn-sm listing-flag-btn" disabled title="${reportedHint}" aria-label="${reportedHint}">${flagLabel('Reported')}</button>`
+          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" title="Report this listing" aria-label="Report this listing: ${escapeHtml(item.title)}">${flagLabel('Report')}</button>`
         : '';
       // The muted "Report" link sits at the end of the status row (the same slot the owner
       // counters use in My Reports), so it never needs a row of its own.
