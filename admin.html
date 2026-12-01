@@ -45,6 +45,9 @@
         <path d="m8.5 12.5 2.5 2.5 4.5-5" />
       </symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></symbol>
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z" />
+      </symbol>
       <symbol id="i-flag" viewBox="0 0 24 24">
         <path d="M5 21V4" />
         <path d="M5 4h12l-2.5 4.5L17 13H5" />
@@ -134,6 +137,9 @@
           <p class="side-group">Main</p>
           <button type="button" class="side-link active" data-view="dashboard">
             <svg class="ico"><use href="#i-dashboard" /></svg><span>Dashboard</span>
+          </button>
+          <button type="button" class="side-link" data-view="feedback">
+            <svg class="ico"><use href="#i-star" /></svg><span>Feedback &amp; ratings</span>
           </button>
 
           <p class="side-group">Items</p>
@@ -448,6 +454,9 @@
                     <h2 id="reviewsRatingTitle">App rating</h2>
                     <p>How students rate the Lost &amp; Found system after a claim is resolved</p>
                   </div>
+                  <button type="button" class="link-btn" data-action="showAdminView" data-args='["feedback"]'>
+                    View all
+                  </button>
                 </div>
                 <div id="reviewsRatingBox">
                   <span class="skel skel--lg"></span><span class="skel skel--line"></span>
@@ -459,6 +468,9 @@
                     <h2 id="reviewsRecentTitle">Recent feedback</h2>
                     <p>Latest app-experience comments</p>
                   </div>
+                  <button type="button" class="link-btn" data-action="showAdminView" data-args='["feedback"]'>
+                    View all
+                  </button>
                 </div>
                 <div class="rank-list" id="reviewsRecentList">
                   <span class="skel skel--line"></span><span class="skel skel--line"></span
@@ -492,6 +504,111 @@
                   ><span class="skel skel--line"></span>
                 </div>
               </article>
+            </div>
+          </section>
+
+          <!-- ── Feedback & ratings: every app-experience review students left ── -->
+          <section class="admin-view" id="tabFeedback" aria-labelledby="feedbackHeading" hidden>
+            <div class="view-head">
+              <div>
+                <h1 id="feedbackHeading">Feedback &amp; ratings</h1>
+                <p>
+                  What students said about the Lost &amp; Found system after a claim was resolved: their star
+                  rating, the tags they picked and any comment.
+                </p>
+              </div>
+            </div>
+
+            <div class="feedback-summary">
+              <article class="dash-card feedback-summary-card" aria-labelledby="feedbackAverageTitle">
+                <h2 class="feedback-summary-title" id="feedbackAverageTitle">Average rating</h2>
+                <div id="feedbackAverage"><span class="skel skel--lg"></span></div>
+              </article>
+              <article class="dash-card feedback-summary-card" aria-labelledby="feedbackRatingsTitle">
+                <h2 class="feedback-summary-title" id="feedbackRatingsTitle">By rating</h2>
+                <div class="feedback-bars" id="feedbackRatingBars"></div>
+              </article>
+              <article class="dash-card feedback-summary-card" aria-labelledby="feedbackTagsTitle">
+                <h2 class="feedback-summary-title" id="feedbackTagsTitle">By tag</h2>
+                <div class="feedback-bars" id="feedbackTagBars"></div>
+              </article>
+            </div>
+
+            <div class="admin-search-row feedback-filters" role="search" aria-label="Filter feedback">
+              <input
+                type="search"
+                class="form-control feedback-search"
+                id="feedbackSearch"
+                placeholder="Search comments, names or items"
+                aria-label="Search comments, names or items"
+                autocomplete="off"
+              />
+              <select class="form-control" id="feedbackFilterRating" aria-label="Filter by star rating">
+                <option value="">All ratings</option>
+                <option value="5">5 stars</option>
+                <option value="4">4 stars</option>
+                <option value="3">3 stars</option>
+                <option value="2">2 stars</option>
+                <option value="1">1 star</option>
+              </select>
+              <select class="form-control" id="feedbackFilterTag" aria-label="Filter by tag">
+                <option value="">All tags</option>
+              </select>
+              <select class="form-control" id="feedbackFilterRole" aria-label="Filter by who left the review: the owner who claimed the item, or the finder who posted it">
+                <option value="">Everyone</option>
+                <option value="claimant">Owners</option>
+                <option value="reporter">Finders</option>
+              </select>
+              <select class="form-control" id="feedbackFilterDate" aria-label="Filter by date">
+                <option value="">Any date</option>
+                <option value="7">Last 7 days</option>
+                <option value="30">Last 30 days</option>
+                <option value="90">Last 90 days</option>
+              </select>
+              <select class="form-control" id="feedbackSort" aria-label="Sort feedback">
+                <option value="newest">Newest first</option>
+                <option value="oldest">Oldest first</option>
+                <option value="highest">Highest rating</option>
+                <option value="lowest">Lowest rating</option>
+              </select>
+            </div>
+            <div class="feedback-results-bar">
+              <span id="feedbackResultCount" aria-live="polite"></span>
+              <button type="button" class="link-btn" id="feedbackClearFilters" data-action="clearFeedbackFilters" hidden>
+                Clear filters
+              </button>
+            </div>
+
+            <div class="admin-table-card" id="feedbackTableCard">
+              <div class="admin-table-wrap admin-table-scroll">
+                <table id="adminFeedbackTable">
+                  <colgroup>
+                    <col class="feedback-col-rating" />
+                    <col />
+                    <col class="feedback-col-from" />
+                    <col class="feedback-col-item" />
+                    <col class="feedback-col-date" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th>Rating</th>
+                      <th>Feedback</th>
+                      <th>From</th>
+                      <th>Item</th>
+                      <th>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminFeedbackBody"></tbody>
+                </table>
+              </div>
+              <div class="admin-pagination" aria-label="Feedback pagination">
+                <span class="pagination-summary" id="feedbackPaginationSummary" aria-live="polite"></span>
+                <div class="pagination-controls" id="feedbackPaginationControls"></div>
+              </div>
+            </div>
+            <div id="feedbackEmptyState" class="empty-state" hidden>
+              <h3 id="feedbackEmptyTitle">No feedback yet</h3>
+              <p id="feedbackEmptyText">Reviews appear here after students confirm a returned item.</p>
             </div>
           </section>
 

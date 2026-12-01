@@ -1101,10 +1101,27 @@ router.post('/reviews', requireAuth, (req, res) => {
 });
 
 // GET /api/items/reviews - Admin: every app-experience review, newest first, with the average.
+// Each review keeps the student-side format (rating 1-5, tags from REVIEW_TAGS, comment,
+// role, userName, createdAt) plus the reviewed item's title, reference code and type, so
+// the admin list can say what the feedback was about. `tags` lists the valid tags in the
+// order the student form shows them.
 router.get('/reviews', requireRole('admin'), (req, res) => {
-  const reviews = getReviews().sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+  const itemsById = new Map(getItems().map((item) => [String(item.id), item]));
+  const reviews = getReviews()
+    .map((review) => {
+      const item = itemsById.get(String(review.itemId));
+      return {
+        ...review,
+        comment: review.comment || '',
+        tags: Array.isArray(review.tags) ? review.tags.filter((tag) => REVIEW_TAGS.includes(tag)) : [],
+        itemTitle: item?.title || null,
+        itemRefCode: item?.refCode || null,
+        itemType: item?.type || null,
+      };
+    })
+    .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
   const average = reviews.length ? reviews.reduce((sum, review) => sum + review.rating, 0) / reviews.length : 0;
-  res.json({ success: true, reviews, average, count: reviews.length });
+  res.json({ success: true, reviews, average, count: reviews.length, tags: REVIEW_TAGS });
 });
 
 // ── Handover meetup: live location sharing on an approved claim ────────────

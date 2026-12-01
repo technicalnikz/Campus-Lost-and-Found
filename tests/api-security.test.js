@@ -1763,6 +1763,18 @@ test('a mutually-confirmed claim offers both sides one app review, then stops as
   });
   assert.equal(duplicateReviewResponse.status, 409);
 
+  // The admin list keeps the student format and adds what the review was about.
+  assert.equal((await fetch(`${baseUrl}/api/items/reviews`, { headers: { Cookie: ownerCookie } })).status, 403);
+  const adminCookie = await login('admin@cspc.edu.ph', adminPassword);
+  const adminReviews = await (await fetch(`${baseUrl}/api/items/reviews`, { headers: { Cookie: adminCookie } })).json();
+  const listed = adminReviews.reviews.find((review) => String(review.itemId) === String(found.id));
+  assert.equal(listed.rating, 5);
+  assert.equal(listed.comment, 'Smooth handover.');
+  assert.deepEqual(listed.tags, []);
+  assert.equal(listed.itemTitle, found.title);
+  assert.equal(listed.itemRefCode, found.refCode);
+  assert.deepEqual(adminReviews.tags, ['fast', 'easy', 'found_item', 'confusing', 'slow_response']);
+
   // The claimant hasn't reviewed yet, so they're still (correctly) asked.
   const claimantStillPendingResponse = await fetch(`${baseUrl}/api/items/reviews/pending`, {
     headers: { Cookie: claimantCookie },
