@@ -1206,6 +1206,68 @@ test('an owner can decline a registered QR alert, permanently locking the chat',
   assert.equal(secondApproveResponse.status, 409);
 });
 
+test('a plain lost-item finder alert gets the same approve-then-chat flow as registered items', async (t) => {
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const lostResponse = await fetch(`${baseUrl}/api/items`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+    body: reportFormData(null, { title: 'Plain lost item for conversation test', contact: 'student@my.cspc.edu.ph' }),
+  });
+  assert.equal(lostResponse.status, 201);
+  const lost = (await lostResponse.json()).item;
+  t.after(() => {
+    const itemsPath = path.join(dataDir, 'items.json');
+    const items = JSON.parse(fs.readFileSync(itemsPath, 'utf8')).filter((item) => item.id !== lost.id);
+    fs.writeFileSync(itemsPath, JSON.stringify(items));
+  });
+
+  const token = 'd'.repeat(64);
+  const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': 'plain-item-conversation-test-01' },
+    body: JSON.stringify({
+      refCode: lost.refCode,
+      message: 'Found it near the gate.',
+      locationFound: 'Main gate',
+      conversationToken: token,
+    }),
+  });
+  assert.equal(alertResponse.status, 200);
+  const alert = await alertResponse.json();
+  assert.ok(alert.conversation?.id, 'a plain lost item alert also opens a conversation');
+  const conversationId = alert.conversation.id;
+  const guestHeaders = { Authorization: `Bearer ${token}` };
+
+  const blockedMessageResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...guestHeaders },
+      body: JSON.stringify({ text: 'Hello?' }),
+    }
+  );
+  assert.equal(blockedMessageResponse.status, 409);
+
+  const approveResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/approve`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(approveResponse.status, 200);
+  assert.equal((await approveResponse.json()).conversation.status, 'open');
+
+  const messageResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...guestHeaders },
+      body: JSON.stringify({ text: 'Great, when can we meet?' }),
+    }
+  );
+  assert.equal(messageResponse.status, 201);
+  const messaged = await messageResponse.json();
+  assert.equal(messaged.messages.at(-1).mine, true);
+});
+
 test('finder QR alerts appear in the owner inbox and are emailed to the owner', async (t) => {
   const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
   const smtp = await startSmtpCaptureServer();

@@ -2268,8 +2268,13 @@ function showAnonymousFinderForItem(item, matchToken = '', testMode = false) {
   const sendButton = document.getElementById('finderSendBtn');
   sendButton.disabled = false;
   sendButton.textContent = activeFinderTestMode ? 'Send Test Email' : '🚀 Send to Owner';
-  activeFinderConversationToken =
-    isRegisteredBelonging && !activeFinderTestMode ? createFinderConversationToken() : null;
+  // A chat is offered on every finder alert now, not just registered belongings - the
+  // owner approves it before it opens (see respondToRegisteredConversationAlert). Not
+  // for a match-reference alert (the lost owner recontacting a system-matched found
+  // report; that flow has its own notification shape with no conversation field) or a
+  // test send (previewing your own QR sticker shouldn't create a conversation with
+  // yourself).
+  activeFinderConversationToken = activeFinderTestMode || matchToken ? null : createFinderConversationToken();
   const copyConversationButton = document.getElementById('finderCopyConversationLinkBtn');
   copyConversationButton.hidden = true;
   copyConversationButton.disabled = true;

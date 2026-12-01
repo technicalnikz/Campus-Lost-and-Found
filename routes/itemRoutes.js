@@ -72,9 +72,11 @@ function finderConversationTokenHash(token) {
 
 function loadRegisteredConversation(req, res, role) {
   const items = getItems();
+  // Not restricted to type === 'registered': an anonymous finder alert now offers this
+  // same approve-then-chat conversation on lost/found reports too (see
+  // activeFinderConversationToken in showAnonymousFinderForItem).
   const item = items.find(
     (entry) =>
-      entry.type === 'registered' &&
       Array.isArray(entry.notifications) &&
       entry.notifications.some(
         (notification) => notification.id === req.params.conversationId && notification.conversation
