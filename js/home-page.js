@@ -954,9 +954,9 @@ function renderItemsGrid(items) {
       // Signed-in students can report someone else's lost/found listing (community flags).
       // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
       const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
-      // Icon and word are separate spans, and CSS reserves the width of the longer
-      // "⚑ Reported" in both states, so Report → Reported never changes the footer row
-      // (a fixed one-line grid; see "Footer: one fixed row" in home.css).
+      // Icon and word are separate spans: CSS reserves the width of the longer "⚑ Reported"
+      // in both states, and a footer too narrow for the word keeps just the ⚑ icon, so the
+      // action always stays on the same line as the QR button (see .listing-footer in home.css).
       const flagLabelHtml = (word, extraClass = '') =>
         `<span class="listing-flag-label${extraClass}"${extraClass ? ' aria-hidden="true"' : ''}><span class="listing-flag-icon" aria-hidden="true">⚑</span><span class="listing-flag-text">${word}</span></span>`;
       // The visible label plus an invisible "Reported" in the same grid cell.
@@ -985,7 +985,7 @@ function renderItemsGrid(items) {
       const qrIconSvg = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v.01M14 20h.01M17 17h4v4h-4"/></svg>';
       const refFooterHtml = !item.refCode
         ? ''
-        : `<span class="listing-ref-line"><span class="visually-hidden">Reference code: </span><span class="ref-code listing-ref-text" title="${escapeHtml(item.refCode)}"><bdi dir="ltr">${escapeHtml(item.refCode)}</bdi></span>${
+        : `<span class="listing-ref-line"><span class="visually-hidden">Reference code: </span><span class="ref-code listing-ref-text">${escapeHtml(item.refCode)}</span>${
             canShowItemQr(item)
               ? `<button type="button" class="listing-qr-btn" title="Open QR sticker" aria-label="Open QR sticker for ${escapeHtml(item.title)} (${escapeHtml(item.refCode)})" data-action="openQrStickerModal" data-args="${actionArgs(item.id)}">${qrIconSvg}</button>`
               : ''
