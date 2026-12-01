@@ -954,10 +954,12 @@ function renderItemsGrid(items) {
       // Signed-in students can report someone else's lost/found listing (community flags).
       // It takes the right-hand slot "Remove" uses on your own cards; a card never has both.
       const canFlag = Boolean(currentUser) && !item.canResolve && ['lost', 'found'].includes(item.type);
+      // The label sits in a span so CSS can reserve the width of the longer "⚑ Reported"
+      // in both states: Report and Reported cards then wrap their footer row the same way.
       const flagBtnHtml = canFlag
         ? item.viewerFlagged
-          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing">⚑ Reported</button>'
-          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}">⚑ Report</button>`
+          ? '<button type="button" class="btn-sm listing-flag-btn" disabled aria-label="You reported this listing"><span class="listing-flag-label">⚑ Reported</span></button>'
+          : `<button type="button" class="btn-sm listing-flag-btn" data-action="openFlagListingModal" data-args="${actionArgs(item.id)}" aria-label="Report this listing: ${escapeHtml(item.title)}"><span class="listing-flag-label">⚑ Report</span></button>`
         : '';
       // The muted "Report" link sits at the end of the status row (the same slot the owner
       // counters use in My Reports), so it never needs a row of its own.

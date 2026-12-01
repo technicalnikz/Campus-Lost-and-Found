@@ -1945,6 +1945,23 @@ button.my-report-count:focus-visible {
 :root .listing-card .listing-status-row .listing-flag-btn {
   min-height: 1.5rem;
 }
+/* Same width in both states. The label and an invisible copy of the longest label
+   ("⚑ Reported") share one grid cell, so the button is always as wide as "Reported".
+   Otherwise a card whose footer only just fits "Report" wraps its row once the label
+   becomes "Reported", and its footer no longer lines up with the cards beside it. */
+:root .listing-card .listing-flag-btn {
+  display: inline-grid;
+  place-items: center end; /* right-aligned, like the footer it sits in */
+}
+:root .listing-card .listing-flag-btn > .listing-flag-label,
+:root .listing-card .listing-flag-btn::after {
+  grid-area: 1 / 1;
+  white-space: nowrap;
+}
+:root .listing-card .listing-flag-btn::after {
+  content: '⚑ Reported';
+  visibility: hidden;
+}
 /* Already reported: dashed outline, not clickable. */
 :root .listing-card .listing-flag-btn:disabled {
   border-style: dashed;
