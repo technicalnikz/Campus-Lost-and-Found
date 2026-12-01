@@ -2265,10 +2265,6 @@ button.my-report-count:focus-visible {
   padding-top: 0.55rem;
   border-top: 1px solid var(--card-border);
 }
-:root #items .listing-card .listing-status-row {
-  flex-wrap: wrap;
-  row-gap: 0.35rem;
-}
 .listing-ref-line {
   display: inline-flex;
   align-items: center;
@@ -2352,36 +2348,60 @@ button.my-report-count:focus-visible {
   }
 }
 
-/* ── QR and Report on one line in every footer ──
-   The QR button and the Report / Reported action are the same height (1.75rem, 2rem
-   on phones) and centred in the row, so they share one horizontal line. The footer is a
-   size container: when it is narrower than the reference code + QR + "⚑ Reported" need
-   (about 245px: the 3-column grid at 1440px, 2 columns at 1100px, tablets, 320px
-   phones), the action keeps only its ⚑ icon instead of wrapping onto a second line.
-   Its name stays in the tooltip and aria-label. Both states shrink the same way, so
-   Report → Reported never moves anything. */
-:root #items .listing-card .listing-footer {
-  container: listing-footer / inline-size;
+/* ── Footer: one fixed row at the bottom of every card ──
+   Reference code + QR on the left, the card's action on the right (Report, Reported,
+   Remove, or in My Reports the counters + "⋮"). It is a two-column grid, so it can never
+   wrap: the action column takes its natural width and the left column gets the rest.
+   (It used to be a wrapping flex row, so any card whose footer was a few pixels short -
+   Remove on your own cards at 600px and 880-1080px, Report at 1120px - pushed its action
+   onto a second line, 32px below the QR icon.)
+   Every control in the row is the same height (1.75rem, 2rem on phones) and centred, so
+   the QR icon and the action share one line. When space is tight, the reference code
+   is shortened from the front ("…2026-DKX1D"): the shared "CSPC-LF-" prefix goes first
+   and the unique end stays readable. The full code is in its tooltip and for screen
+   readers. The footer itself sits at the bottom of the card (margin-top: auto), so rows
+   of cards line up whatever their photo, badges or text. */
+:root #items .listing-card .listing-status-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 0.5rem;
+  min-height: 1.75rem;
 }
-:root #items .listing-card .listing-status-row .listing-flag-btn {
+:root #items .listing-card .listing-ref-line {
+  grid-column: 1;
+  justify-self: start;
+  max-width: 100%;
+}
+:root #items .listing-card .listing-ref-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* Right-to-left only for where the "…" goes; the code itself stays left-to-right (bdi). */
+  direction: rtl;
+  text-align: left;
+}
+/* brand.css gives every element except .ref-code the DM Sans face, which would reach this
+   inner <bdi>; keep the code monospace so every code is the same width. */
+:root #items .listing-card .listing-ref-text > bdi {
+  font: inherit;
+  letter-spacing: inherit;
+}
+:root #items .listing-card .listing-footer-actions {
+  grid-column: 2;
+  flex-wrap: nowrap;
+  margin-left: 0;
+  white-space: nowrap;
+}
+:root #items .listing-card .listing-status-row .listing-flag-btn,
+:root #items .listing-card .listing-status-row .btn-del {
   min-height: 1.75rem;
 }
 @media (max-width: 599px) {
-  :root #items .listing-card .listing-status-row .listing-flag-btn {
+  :root #items .listing-card .listing-status-row,
+  :root #items .listing-card .listing-status-row .listing-flag-btn,
+  :root #items .listing-card .listing-status-row .btn-del {
     min-height: 2rem;
-  }
-}
-@container listing-footer (max-width: 244px) {
-  :root #items .listing-card .listing-flag-text {
-    display: none;
-  }
-  :root #items .listing-card .listing-status-row .listing-flag-btn {
-    place-items: center;
-    min-width: 1.75rem;
-    padding-inline: 0.4rem;
-  }
-  /* Icon only: "Reported" gets a soft fill so the two states still look different. */
-  :root #items .listing-card .listing-status-row .listing-flag-btn:disabled {
-    background: color-mix(in srgb, var(--text-main) 8%, transparent);
   }
 }
