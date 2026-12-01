@@ -1145,6 +1145,99 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   assert.equal(deletedConversationResponse.status, 404);
 });
 
+test('an approved registered conversation can exchange photo messages from either side', async (t) => {
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const token = 'e'.repeat(64);
+  const submissionKey = 'registered-conversation-photo-test-01';
+  let conversationId;
+  t.after(() => {
+    if (!conversationId) return;
+    const itemsPath = path.join(dataDir, 'items.json');
+    const items = JSON.parse(fs.readFileSync(itemsPath, 'utf8'));
+    const item = items.find((entry) => entry.refCode === 'CSPC-REG-QR-0012');
+    if (item) item.notifications = item.notifications.filter((notification) => notification.id !== conversationId);
+    fs.writeFileSync(itemsPath, JSON.stringify(items));
+  });
+
+  const png = () =>
+    new Blob(
+      [
+        Buffer.from(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2sAAAAASUVORK5CYII=',
+          'base64'
+        ),
+      ],
+      { type: 'image/png' }
+    );
+
+  const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': submissionKey },
+    body: JSON.stringify({
+      refCode: 'CSPC-REG-QR-0012',
+      message: 'Found it by the vending machines.',
+      locationFound: 'Vending machines',
+      conversationToken: token,
+    }),
+  });
+  assert.equal(alertResponse.status, 200);
+  const alert = await alertResponse.json();
+  conversationId = alert.conversation.id;
+  const guestHeaders = { Authorization: `Bearer ${token}` };
+
+  const blockedPhotoBeforeApproval = new FormData();
+  blockedPhotoBeforeApproval.set('photo', png(), 'photo.png');
+  const blockedPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages/photo`,
+    { method: 'POST', headers: guestHeaders, body: blockedPhotoBeforeApproval }
+  );
+  assert.equal(blockedPhotoResponse.status, 409);
+
+  const approveResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/approve`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(approveResponse.status, 200);
+
+  const guestPhotoForm = new FormData();
+  guestPhotoForm.set('photo', png(), 'photo.png');
+  guestPhotoForm.set('text', 'Here it is');
+  const guestPhotoResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages/photo`,
+    { method: 'POST', headers: guestHeaders, body: guestPhotoForm }
+  );
+  assert.equal(guestPhotoResponse.status, 201);
+  const guestPhotoResult = await guestPhotoResponse.json();
+  const guestPhotoMessage = guestPhotoResult.messages.at(-1);
+  assert.equal(guestPhotoMessage.mine, true);
+  assert.ok(guestPhotoMessage.photo, 'the finder sees a photo URL for their own message');
+
+  const ownerPhotoForm = new FormData();
+  ownerPhotoForm.set('photo', png(), 'photo.png');
+  const ownerPhotoResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/messages/photo`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+    body: ownerPhotoForm,
+  });
+  assert.equal(ownerPhotoResponse.status, 201);
+  const ownerPhotoResult = await ownerPhotoResponse.json();
+  const ownerView = ownerPhotoResult.messages;
+  const finderPhotoFromOwnerView = ownerView.find((m) => m.id === guestPhotoMessage.id);
+  assert.ok(finderPhotoFromOwnerView.photo, 'the owner also sees a photo URL for the finder message');
+
+  // The owner is cookie-authenticated, so their own photo-serving URL needs no token.
+  const ownerPhotoFetch = await fetch(`${baseUrl}${finderPhotoFromOwnerView.photo}`, { headers: { Cookie: studentCookie } });
+  assert.equal(ownerPhotoFetch.status, 200);
+  assert.match(ownerPhotoFetch.headers.get('content-type') || '', /^image\//);
+
+  // The finder has no cookie session, so it must pass its token as a query parameter.
+  const noTokenPhotoFetch = await fetch(`${baseUrl}${guestPhotoMessage.photo}`);
+  assert.equal(noTokenPhotoFetch.status, 401);
+  const finderPhotoFetch = await fetch(`${baseUrl}${guestPhotoMessage.photo}?token=${token}`);
+  assert.equal(finderPhotoFetch.status, 200);
+  assert.match(finderPhotoFetch.headers.get('content-type') || '', /^image\//);
+});
+
 test('an owner can decline a registered QR alert, permanently locking the chat', async (t) => {
   const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
   const token = 'c'.repeat(64);

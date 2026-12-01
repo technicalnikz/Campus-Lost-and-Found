@@ -99,7 +99,13 @@ function loadRegisteredConversation(req, res, role) {
       return null;
     }
   } else {
-    const token = /^Bearer ([a-f0-9]{64})$/i.exec(req.get('Authorization') || '')?.[1];
+    // An <img> tag (the photo-serving route below) can't send a custom Authorization
+    // header, so it passes the same token as a query parameter instead - the token is
+    // already treated as a bearer secret embedded in a URL (the finder's saved
+    // conversation link carries it too), so this adds no new exposure.
+    const token =
+      /^Bearer ([a-f0-9]{64})$/i.exec(req.get('Authorization') || '')?.[1] ||
+      (/^[a-f0-9]{64}$/i.test(req.query.token || '') ? req.query.token : null);
     if (!token) {
       res.status(401).json({ success: false, message: 'A valid conversation link is required.' });
       return null;
@@ -143,6 +149,12 @@ function registeredConversationView(context) {
     messages: (conversation.messages || []).map((message) => ({
       id: message.id,
       text: message.text,
+      // No token here for the finder role - the server never holds the raw token (only
+      // its hash), so the client appends its own ?token= before using this as an <img
+      // src> (see registeredConversationPhotoSrc in home-page.js).
+      photo: message.photo
+        ? `/api/items/registered-conversations/${encodeURIComponent(notification.id)}${role === 'finder' ? '/guest' : ''}/messages/${encodeURIComponent(message.id)}/photo`
+        : '',
       mine: message.sender === role,
       createdAt: message.createdAt,
     })),
@@ -2140,6 +2152,108 @@ router.post(
   sendRegisteredConversationMessage('owner')
 );
 router.post('/registered-conversations/:conversationId/guest/messages', sendRegisteredConversationMessage('finder'));
+
+function sendRegisteredConversationMessagePhoto(role) {
+  return registeredConversationHandler(role, async (context, req, res) => {
+    const { conversation } = context;
+    if (conversation.status === 'awaiting-approval') {
+      return res
+        .status(409)
+        .json({ success: false, message: 'Waiting for the owner to approve this alert before you can chat.' });
+    }
+    if (conversation.status !== 'open') {
+      return res.status(409).json({ success: false, message: 'This conversation has been resolved.' });
+    }
+    const senderKey = `${context.notification.id}:${role}`;
+    if (isRateLimited(registeredConversationAttempts, senderKey, REGISTERED_CONVERSATION_MESSAGE_LIMIT)) {
+      return res.status(429).json({ success: false, message: 'Too many messages were sent. Please try again later.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'Choose a photo to send.' });
+    }
+    if (!isValidImage(req.file)) {
+      return res.status(400).json({ success: false, message: 'The uploaded file is not a valid supported image.' });
+    }
+    const moderation = await imageModeration.moderateImage(req.file);
+    if (!moderation.allowed) {
+      return res.status(422).json({
+        success: false,
+        message: `This photo could not be sent${moderation.reason ? `: ${moderation.reason}` : '.'} Please choose another photo.`,
+      });
+    }
+    const text = sanitizeString(req.body.text || '').slice(0, 500);
+    const photo = await saveUploadedImage(req.file);
+    conversation.messages.push({
+      id: `msg-${crypto.randomUUID()}`,
+      sender: role,
+      text,
+      photo,
+      createdAt: new Date().toISOString(),
+    });
+    conversation.messages = conversation.messages.slice(-500);
+    if (role === 'finder') context.notification.read = false;
+    saveItems(context.items);
+    await postgresStore.commitRequest();
+    res.status(201).json(registeredConversationView(context));
+  });
+}
+
+router.post(
+  '/registered-conversations/:conversationId/messages/photo',
+  requireAuth,
+  upload.single('photo'),
+  sendRegisteredConversationMessagePhoto('owner')
+);
+router.post(
+  '/registered-conversations/:conversationId/guest/messages/photo',
+  upload.single('photo'),
+  sendRegisteredConversationMessagePhoto('finder')
+);
+
+async function serveRegisteredConversationMessagePhoto(photoKey, res) {
+  const filename = path.basename(photoKey);
+  if (!filename || filename === '.' || filename === '..') return res.sendStatus(404);
+  if (supabaseStorage.objectKey(photoKey)) {
+    try {
+      const image = await supabaseStorage.downloadImage(photoKey);
+      if (!image) return res.sendStatus(404);
+      res.set('Content-Type', image.headers.get('content-type') || 'application/octet-stream');
+      res.set('Cache-Control', 'private, max-age=86400');
+      return res.send(Buffer.from(await image.arrayBuffer()));
+    } catch (error) {
+      console.error('Could not read finder-conversation message photo from Supabase Storage:', error.message);
+      return res.sendStatus(502);
+    }
+  }
+  res.sendFile(path.join(UPLOADS_DIR, filename), { headers: { 'Cache-Control': 'private, max-age=86400' } }, (error) => {
+    if (error && !res.headersSent) res.sendStatus(error.code === 'ENOENT' ? 404 : 500);
+  });
+}
+
+function registeredConversationMessagePhoto(role) {
+  return registeredConversationHandler(role, async (context, req, res) => {
+    const message = context.conversation.messages.find((entry) => entry.id === req.params.messageId);
+    if (!message?.photo) return res.sendStatus(404);
+    try {
+      await postgresStore.commitRequest();
+    } catch (error) {
+      return res.sendStatus(500);
+    }
+    await serveRegisteredConversationMessagePhoto(message.photo, res);
+  });
+}
+
+// Unlike item photos, this is never public - only the owner and the finder on this
+// conversation may view it (see loadRegisteredConversation's auth check above).
+router.get(
+  '/registered-conversations/:conversationId/messages/:messageId/photo',
+  requireAuth,
+  registeredConversationMessagePhoto('owner')
+);
+router.get(
+  '/registered-conversations/:conversationId/guest/messages/:messageId/photo',
+  registeredConversationMessagePhoto('finder')
+);
 
 // Only the owner (the alert's recipient) can approve or decline it - the finder who
 // scanned the QR code and sent the alert has no say in whether the chat opens.

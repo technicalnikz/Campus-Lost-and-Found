@@ -3148,12 +3148,12 @@ function resetClaimThreadComposer() {
   resetClaimThreadHandover();
 }
 
-// Sending a photo needs an existing claim id (the thread/messages/photo endpoint), so the
-// button stays hidden while starting a brand-new claim (pendingClaimStart) or inside a QR
-// finder conversation, which has its own, separate messaging endpoint.
+// Sending a photo needs an existing claim or registered conversation to attach it to, so
+// the button stays hidden only while starting a brand-new claim (pendingClaimStart), before
+// the first message creates one.
 function updateClaimThreadPhotoAvailability() {
   const button = document.getElementById('claimThreadPhotoBtn');
-  if (button) button.hidden = !activeClaimThreadId;
+  if (button) button.hidden = !activeClaimThreadId && !activeRegisteredFinderConversation;
 }
 
 let selectedClaimThreadPhotoFile = null;
@@ -3513,8 +3513,16 @@ function renderClaimThread(thread) {
   const newest = thread.messages[thread.messages.length - 1];
   const iJustSent = thread.messages.length > previousCount && Boolean(newest?.mine);
   const previousScrollTop = body.scrollTop;
+  // The server never holds the finder's raw token (only its hash), so it can't put one on
+  // the photo URLs it returns - the finder's own client appends it here instead.
+  const finderToken = activeRegisteredFinderConversation?.role === 'finder' && activeRegisteredFinderConversation.token;
+  const displayMessages = finderToken
+    ? thread.messages.map((message) =>
+        message.photo ? { ...message, photo: `${message.photo}?token=${encodeURIComponent(finderToken)}` } : message
+      )
+    : thread.messages;
   const html = thread.messages.length
-    ? claimThreadMessagesHtml(thread.messages)
+    ? claimThreadMessagesHtml(displayMessages)
     : isCompleted
       ? '<p class="thread-empty">This claim is complete. No messages are available in this conversation.</p>'
       : '<p class="thread-empty">No messages yet. Say hello and describe the item to confirm it\'s a match.</p>';
@@ -3696,10 +3704,10 @@ async function refreshClaimThread({ silent = false } = {}) {
       return;
     }
     applyClaimThreadUpdate(thread, { silent });
-    if (registeredConversation) renderClaimThreadMeetupNotification(thread.meetupNotification);
-    else if (thread.claim.status === 'approved' || thread.claim.status === 'returned') {
-      renderClaimThreadMeetupNotification(null);
-    } else await refreshClaimThreadMeetup();
+    const isResolvedOrPending = ['approved', 'returned', 'awaiting-approval', 'declined'].includes(thread.claim.status);
+    if (isResolvedOrPending) renderClaimThreadMeetupNotification(null);
+    else if (registeredConversation) renderClaimThreadMeetupNotification(thread.meetupNotification);
+    else await refreshClaimThreadMeetup();
   } catch (error) {
     if (!silent) showToast('Could not load the conversation. Please try again.', true);
   }
@@ -3717,7 +3725,8 @@ async function sendClaimThreadMessage(event) {
   const photoFile = selectedClaimThreadPhotoFile;
 
   if (photoFile) {
-    if (!activeClaimThreadId) return;
+    const registeredConversation = activeRegisteredFinderConversation;
+    if (!activeClaimThreadId && !registeredConversation) return;
     button.disabled = true;
     const originalPhotoLabel = button.textContent;
     button.textContent = 'Sending…';
@@ -3725,10 +3734,16 @@ async function sendClaimThreadMessage(event) {
       const formData = new FormData();
       formData.append('photo', photoFile);
       if (text) formData.append('text', text);
-      const res = await fetch(`/api/items/claims/${encodeURIComponent(activeClaimThreadId)}/thread/messages/photo`, {
-        method: 'POST',
-        body: formData,
-      });
+      const res = registeredConversation
+        ? await fetch(registeredConversationEndpoint(registeredConversation, '/messages/photo'), {
+            method: 'POST',
+            headers: registeredConversationHeaders(registeredConversation),
+            body: formData,
+          })
+        : await fetch(`/api/items/claims/${encodeURIComponent(activeClaimThreadId)}/thread/messages/photo`, {
+            method: 'POST',
+            body: formData,
+          });
       const data = await res.json();
       if (!res.ok || !data.success) throw new Error(data.message || 'Could not send that photo.');
       input.value = '';
