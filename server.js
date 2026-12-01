@@ -92,6 +92,11 @@ function setAssetCacheHeaders(res) {
 
 function createApp() {
   const app = express();
+  // Replaced with a pending promise by startServer() while startup's own database setup
+  // (CREATE TABLE/admin bootstrap) is in flight; resolved/rejected when that finishes.
+  // Left already-resolved otherwise (tests call createApp() directly, with no Postgres
+  // configured, and no startServer() to ever resolve it).
+  app.locals.dbReady = Promise.resolve();
   const isProduction = process.env.NODE_ENV === 'production';
   // Resolve configured paths once so sendFile/static serving work with values
   // such as DATA_DIR=./data in production environments.
@@ -148,6 +153,20 @@ function createApp() {
     });
     if (isProduction) res.set('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
     next();
+  });
+
+  // Cheap enough to ping every few minutes to stop a host that recycles an idle Node
+  // process (e.g. Hostinger's lsnode, which exits after 300s with no requests) from ever
+  // doing so - avoiding the cold-start restart that otherwise races incoming requests
+  // against startup's own database setup for the same small connection pool (see
+  // app.locals.dbReady below). Registered ahead of that gate so it never waits on it.
+  app.get('/healthz', (req, res) => res.sendStatus(200));
+
+  // Queues requests behind startup's database setup instead of letting them race it for
+  // the same handful of pool connections - that race is what produced bursts of "timeout
+  // exceeded when trying to connect" after a cold start.
+  app.use((req, res, next) => {
+    app.locals.dbReady.then(() => next(), next);
   });
 
   app.use(express.json({ limit: '256kb' }));
@@ -327,16 +346,27 @@ async function initializeDatabaseWithRetry(attempts = 5, baseDelayMs = 500) {
 async function startServer() {
   const PORT = process.env.PORT || 3000;
   const app = createApp();
+  const needsDb = process.env.NODE_ENV === 'production' || postgresStore.isConfigured();
+
+  let settleDbReady, failDbReady;
+  if (needsDb) {
+    app.locals.dbReady = new Promise((resolve, reject) => {
+      settleDbReady = resolve;
+      failDbReady = reject;
+    });
+  }
+
   const server = app.listen(PORT, '0.0.0.0', () => console.log(`Server running at: http://localhost:${PORT}`));
 
   // Bind the port before remote database setup so managed hosts can detect
-  // the application within their startup timeout.
+  // the application within their startup timeout; requests that arrive before it
+  // finishes wait on app.locals.dbReady (see createApp) instead of racing it.
   try {
-    if (process.env.NODE_ENV === 'production' || postgresStore.isConfigured()) {
-      await initializeDatabaseWithRetry();
-    }
+    if (needsDb) await initializeDatabaseWithRetry();
     await authRoutes.ensureDefaultAdminAccount();
+    if (settleDbReady) settleDbReady();
   } catch (error) {
+    if (failDbReady) failDbReady(error);
     server.close(() => {});
     throw error;
   }
