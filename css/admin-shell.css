@@ -2242,3 +2242,110 @@
 :root .admin-app #adminItemsTable th:first-child {
   white-space: nowrap;
 }
+
+/* ── Reported listings (student reports waiting for a decision) ────────────
+   Same table look as Claims; reasons are small neutral chips, notes are quoted. */
+#adminReportsTable,
+#adminReviewedTable {
+  width: 100%;
+  min-width: 44rem;
+}
+#adminReportsTable th,
+#adminReportsTable td,
+#adminReviewedTable th,
+#adminReviewedTable td {
+  padding: 0.75rem 0.8rem;
+  text-align: left;
+  vertical-align: top;
+}
+#adminReportsTable td small,
+#adminReviewedTable td small {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.report-count {
+  display: block;
+  color: var(--text-main);
+  font-size: 0.875rem;
+}
+.report-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-top: 0.35rem;
+}
+.report-reason {
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--text-main) 5%, transparent);
+  color: var(--text-main);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.report-notes {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 22rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.report-muted {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+}
+.reported-actions {
+  white-space: nowrap;
+}
+.reported-actions .action-btn + .action-btn {
+  margin-left: 0.35rem;
+}
+.reports-subhead {
+  margin: 1.75rem 0 0.75rem;
+  color: var(--text-main);
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+a.badge.admin-status-rejected {
+  margin-left: 0.3rem;
+  text-decoration: none;
+}
+
+/* Optional note in the confirm dialog (used for the message to the poster). */
+.action-confirm-note {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0 0 1rem;
+  text-align: left;
+}
+.action-confirm-note label {
+  color: var(--text-main);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.action-confirm-note small {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+.action-confirm-note textarea {
+  width: 100%;
+  min-height: 4.5rem;
+  padding: 0.6rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card-bg, transparent);
+  color: var(--text-main);
+  font: inherit;
+  font-size: 0.875rem;
+  resize: vertical;
+}

@@ -6,6 +6,9 @@ let dashboardRange = 'all';
 let adminItems = [];
 let claimRequests = [];
 let adminClaimsSignature = null;
+let adminReports = [];
+let adminReviewedReports = [];
+let adminReportsSignature = null;
 let appReviews = [];
 let appReviewsAverage = 0;
 let adminReviewsSignature = null;
@@ -103,6 +106,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   refreshAdminItems();
   refreshStudentBelongings();
   refreshAdminClaims();
+  refreshAdminReports();
   refreshAdminReviews();
   refreshAdminUsers();
   refreshBlockedEmails();
@@ -111,6 +115,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshAdminItems();
     refreshStudentBelongings();
     refreshAdminClaims();
+    refreshAdminReports();
     refreshAdminReviews();
   }, 20000);
 
@@ -720,6 +725,7 @@ const ADMIN_VIEWS = {
   dashboard: 'tabDashboard',
   items: 'tabItems',
   claims: 'tabClaimQueue',
+  reports: 'tabReports',
   broadcast: 'tabBroadcast',
   belongings: 'tabBelongings',
   users: 'tabUsers',
@@ -1581,6 +1587,132 @@ async function deleteClaim(id, itemTitle) {
   }
 }
 
+// ── Reported listings: student reports waiting for an admin decision ──────
+const REPORT_REASON_LABELS = {
+  scam: 'Fake post or scam',
+  spam: 'Spam',
+  duplicate: 'Duplicate',
+  inappropriate: 'Inappropriate',
+  other: 'Something else',
+};
+
+async function refreshAdminReports() {
+  try {
+    const response = await adminFetch('/api/items/moderation/reports', { cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok || !data.success) return;
+    const nextSignature = JSON.stringify([data.reports, data.reviewed]);
+    if (nextSignature === adminReportsSignature) return;
+    adminReportsSignature = nextSignature;
+    adminReports = data.reports || [];
+    adminReviewedReports = data.reviewed || [];
+    renderReportQueue();
+  } catch (error) {
+    // Keep the last snapshot when the API is temporarily unavailable.
+  }
+}
+
+function reportListingCell(report) {
+  const type = report.type === 'found' ? 'Found' : 'Lost';
+  const meta = [report.refCode, type, `posted by ${report.posterName || 'Unknown'}`].filter(Boolean).join(' · ');
+  return `<td class="td-title">${escHtml(report.title || 'Listing')}<small>${escHtml(meta)}</small></td>`;
+}
+
+function renderReportQueue() {
+  setCount('countReports', adminReports.length);
+  const body = document.getElementById('adminReportsBody');
+  const empty = document.getElementById('adminReportsEmptyState');
+  if (!body || !empty) return;
+  empty.hidden = adminReports.length > 0;
+  document.getElementById('adminReportsTable').closest('.admin-table-card').hidden = !adminReports.length;
+  body.innerHTML = adminReports
+    .map((report) => {
+      const reasons = Object.entries(report.reasons || {})
+        .sort((a, b) => b[1] - a[1])
+        .map(
+          ([reason, count]) =>
+            `<span class="report-reason">${escHtml(REPORT_REASON_LABELS[reason] || reason)}${count > 1 ? ` ×${count}` : ''}</span>`
+        )
+        .join('');
+      const notes = report.notes.length
+        ? `<ul class="report-notes">${report.notes
+            .slice(0, 3)
+            .map((entry) => `<li>“${escHtml(entry.note)}”</li>`)
+            .join('')}</ul>${report.notes.length > 3 ? `<small>+${report.notes.length - 3} more</small>` : ''}`
+        : '<span class="report-muted">No notes</span>';
+      const status = report.hidden
+        ? '<span class="badge admin-status-rejected">Hidden</span><small>Waiting for your review</small>'
+        : '<span class="badge admin-status-pending">Visible</span>';
+      const count = `${report.reportCount} student${report.reportCount === 1 ? '' : 's'}`;
+      return `
+        <tr>
+          ${reportListingCell(report)}
+          <td><strong class="report-count">${count}</strong><div class="report-reasons">${reasons}</div><small>Last report ${escHtml(relativeTime(report.lastReportedAt))}</small></td>
+          <td>${notes}</td>
+          <td class="report-status">${status}</td>
+          <td class="reported-actions">
+            <button class="action-btn action-btn-restore" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'keep')}">Keep listing</button>
+            <button class="action-btn action-btn-delete" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'hide')}">Hide listing</button>
+          </td>
+        </tr>`;
+    })
+    .join('');
+
+  const reviewedBody = document.getElementById('adminReviewedBody');
+  const showReviewed = adminReviewedReports.length > 0;
+  document.getElementById('reviewedReportsHeading').hidden = !showReviewed;
+  document.getElementById('adminReviewedCard').hidden = !showReviewed;
+  reviewedBody.innerHTML = adminReviewedReports
+    .map((report) => {
+      const removed = report.review?.status === 'removed';
+      const decision = removed
+        ? '<span class="badge admin-status-rejected">Hidden</span>'
+        : '<span class="badge badge-claimed">Kept</span>';
+      const action = removed
+        ? `<button class="action-btn action-btn-restore" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'keep')}">Show again</button>`
+        : `<button class="action-btn action-btn-delete" data-action="reviewReportedListing" data-args="${actionArgs(report.id, 'hide')}">Hide listing</button>`;
+      return `
+        <tr>
+          ${reportListingCell(report)}
+          <td>${decision}${report.review?.note ? `<small>“${escHtml(report.review.note)}”</small>` : ''}</td>
+          <td>${escHtml(relativeTime(report.review?.reviewedAt))}<small>by ${escHtml(report.review?.reviewerName || 'Admin')}</small></td>
+          <td>${action}</td>
+        </tr>`;
+    })
+    .join('');
+}
+
+async function reviewReportedListing(id, decision) {
+  const report = [...adminReports, ...adminReviewedReports].find((entry) => String(entry.id) === String(id));
+  const title = report?.title || 'this listing';
+  const hide = decision === 'hide';
+  const pending = Boolean(report && report.reportCount);
+  let message;
+  if (hide) message = `Hide "${title}" from campus listings? The poster can still see it in My Reports and will be told why.`;
+  else if (pending)
+    message = `Keep "${title}" up and dismiss its reports?${report.hidden ? ' It becomes visible on campus listings again.' : ''}`;
+  else message = `Make "${title}" visible on campus listings again?`;
+  const choice = await openActionConfirm(hide ? 'Hide listing' : pending ? 'Keep listing' : 'Show listing again', message, {
+    noteLabel: 'Message to the poster',
+    confirmLabel: hide ? 'Hide listing' : pending ? 'Keep listing' : 'Show again',
+  });
+  if (!choice) return;
+  try {
+    const response = await adminFetch(`/api/items/${encodeURIComponent(id)}/moderation`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ decision, note: choice.note || '' }),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) throw new Error(data.message || 'Could not save the decision.');
+    showToast(data.message);
+    adminReportsSignature = null;
+    await Promise.all([refreshAdminReports(), refreshAdminItems()]);
+  } catch (error) {
+    showToast(error.message || 'Could not save the decision.', 'error');
+  }
+}
+
 // key is a property name, or a function that reads the label from an item.
 function countValues(items, key) {
   const read = typeof key === 'function' ? key : (item) => item[key];
@@ -1655,8 +1787,12 @@ function renderItemsTable() {
       const itemClaims = claimRequests.filter((claim) => String(claim.itemId) === String(item.id));
       const pendingClaim = itemClaims.find((claim) => claim.status === 'pending');
       const latestClaim = itemClaims[0];
+      // Hidden after student reports: link straight to the review queue.
+      const hiddenBadge = item.ownerSummary?.hidden
+        ? ' <a class="badge admin-status-rejected" href="#reports" title="Hidden after student reports. Review it in Reported listings.">Hidden</a>'
+        : '';
       const itemStatus =
-        item.status === 'archived'
+        (item.status === 'archived'
           ? '<span class="badge badge-archived">Archived</span>'
           : item.claimed || item.status === 'claimed'
             ? '<span class="badge badge-claimed">Claimed</span>'
@@ -1664,7 +1800,7 @@ function renderItemsTable() {
               ? '<span class="badge admin-status-pending">Pending</span>'
               : latestClaim?.status === 'rejected'
                 ? '<span class="badge admin-status-rejected">Rejected · Available</span>'
-                : statusBadge(item.status);
+                : statusBadge(item.status)) + hiddenBadge;
       const reporterValues = [
         ...new Set([item.reporterName, item.reporterContact].filter((value) => value && value !== '—')),
       ];
@@ -1904,17 +2040,25 @@ function updateBulkToolbar() {
   selectAll.indeterminate = selectedVisibleCount > 0 && selectedVisibleCount < visibleAdminItems.length;
 }
 
-function openActionConfirm(title, message) {
+// With options.noteLabel the dialog also shows an optional note field, and resolves to
+// { note } instead of true. options.confirmLabel renames the confirm button.
+function openActionConfirm(title, message, options = {}) {
   return new Promise((resolve) => {
     const modal = document.getElementById('actionConfirmModal');
     const confirmButton = document.getElementById('confirmActionConfirm');
+    const noteField = document.getElementById('actionConfirmNoteField');
+    const note = document.getElementById('actionConfirmNote');
     document.getElementById('actionConfirmTitle').textContent = title;
     document.getElementById('actionConfirmMsg').textContent = message;
+    noteField.hidden = !options.noteLabel;
+    note.value = '';
+    if (options.noteLabel) document.getElementById('actionConfirmNoteLabel').firstChild.textContent = `${options.noteLabel} `;
+    confirmButton.textContent = options.confirmLabel || 'Continue';
     modal.classList.add('open');
     const finish = (value) => {
       modal.classList.remove('open');
       actionConfirmResolver = null;
-      resolve(value);
+      resolve(value && options.noteLabel ? { note: note.value.trim() } : value);
     };
     actionConfirmResolver = () => finish(false);
     confirmButton.onclick = () => finish(true);

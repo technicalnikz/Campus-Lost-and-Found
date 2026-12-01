@@ -45,6 +45,10 @@
         <path d="m8.5 12.5 2.5 2.5 4.5-5" />
       </symbol>
       <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" /></symbol>
+      <symbol id="i-flag" viewBox="0 0 24 24">
+        <path d="M5 21V4" />
+        <path d="M5 4h12l-2.5 4.5L17 13H5" />
+      </symbol>
       <symbol id="i-shield" viewBox="0 0 24 24">
         <path d="M12 3 4 6v6c0 4.5 3.2 8.2 8 9 4.8-.8 8-4.5 8-9V6l-8-3Z" />
         <path d="m9 12 2 2 4-4" />
@@ -147,6 +151,10 @@
           <button type="button" class="side-link" data-view="claims">
             <svg class="ico"><use href="#i-shield" /></svg><span>Claims</span
             ><span class="side-count side-count--alert" id="countClaims" hidden></span>
+          </button>
+          <button type="button" class="side-link" data-view="reports">
+            <svg class="ico"><use href="#i-flag" /></svg><span>Reported listings</span
+            ><span class="side-count side-count--alert" id="countReports" hidden></span>
           </button>
           <button type="button" class="side-link" data-view="broadcast">
             <svg class="ico"><use href="#i-megaphone" /></svg><span>Broadcast message</span>
@@ -590,6 +598,57 @@
             </div>
           </section>
 
+          <!-- ── Reported listings: student reports waiting for a decision ── -->
+          <section class="admin-view" id="tabReports" aria-labelledby="reportsHeading" hidden>
+            <div class="view-head">
+              <div>
+                <h1 id="reportsHeading">Reported listings</h1>
+                <p>
+                  Listings students reported as fake, spam, duplicate or inappropriate. Keep a listing to dismiss its
+                  reports, or hide it from campus listings. Listings reported by several students are already hidden
+                  while they wait here.
+                </p>
+              </div>
+            </div>
+            <div class="admin-table-card">
+              <div class="admin-table-wrap admin-table-scroll">
+                <table id="adminReportsTable">
+                  <thead>
+                    <tr>
+                      <th>Listing</th>
+                      <th>Reports</th>
+                      <th>What students said</th>
+                      <th>Status</th>
+                      <th>Decision</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminReportsBody"></tbody>
+                </table>
+              </div>
+            </div>
+            <div id="adminReportsEmptyState" class="empty-state" hidden>
+              <h3>No reports to review</h3>
+              <p>When students report a listing, it shows up here.</p>
+            </div>
+
+            <h2 class="reports-subhead" id="reviewedReportsHeading" hidden>Recently reviewed</h2>
+            <div class="admin-table-card" id="adminReviewedCard" hidden>
+              <div class="admin-table-wrap admin-table-scroll">
+                <table id="adminReviewedTable" aria-labelledby="reviewedReportsHeading">
+                  <thead>
+                    <tr>
+                      <th>Listing</th>
+                      <th>Decision</th>
+                      <th>Reviewed</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="adminReviewedBody"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
           <!-- ── Broadcast ── -->
           <section class="admin-view" id="tabBroadcast" aria-labelledby="broadcastHeading" hidden>
             <div class="view-head">
@@ -1011,6 +1070,10 @@
       <div class="del-modal">
         <h3 id="actionConfirmTitle">Confirm Action</h3>
         <p id="actionConfirmMsg">Are you sure?</p>
+        <div class="action-confirm-note" id="actionConfirmNoteField" hidden>
+          <label for="actionConfirmNote" id="actionConfirmNoteLabel">Note <small>(optional)</small></label>
+          <textarea id="actionConfirmNote" rows="3" maxlength="300"></textarea>
+        </div>
         <div style="display: flex; gap: 0.75rem; justify-content: center">
           <button class="btn btn-outline" id="cancelActionConfirm">Cancel</button>
           <button class="btn btn-primary" id="confirmActionConfirm">Continue</button>
