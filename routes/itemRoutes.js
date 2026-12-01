@@ -128,7 +128,12 @@ function registeredConversationView(context) {
 
   return {
     success: true,
-    claim: { id: notification.id, status: conversation.status === 'returned' ? 'returned' : 'pending' },
+    claim: {
+      id: notification.id,
+      status: ['returned', 'awaiting-approval', 'declined'].includes(conversation.status)
+        ? conversation.status
+        : 'pending',
+    },
     conversation: { id: notification.id, status: conversation.status, expiresAt: conversation.expiresAt },
     item: { id: item.id, title: item.title },
     otherName,
@@ -1994,7 +1999,10 @@ router.post('/anonymous-notify', async (req, res) => {
         ? {
             conversation: {
               tokenHash: finderConversationTokenHash(conversationToken),
-              status: 'open',
+              // Chat stays locked until the owner approves this alert (see
+              // respondToRegisteredConversationAlert) - scanning a QR code and sending an
+              // alert should not, by itself, open a live conversation with a stranger.
+              status: 'awaiting-approval',
               createdAt: new Date().toISOString(),
               expiresAt: new Date(Date.now() + REGISTERED_CONVERSATION_TTL_MS).toISOString(),
               messages: [
@@ -2094,6 +2102,11 @@ router.get(
 function sendRegisteredConversationMessage(role) {
   return registeredConversationHandler(role, async (context, req, res) => {
     const { conversation } = context;
+    if (conversation.status === 'awaiting-approval') {
+      return res
+        .status(409)
+        .json({ success: false, message: 'Waiting for the owner to approve this alert before you can chat.' });
+    }
     if (conversation.status !== 'open') {
       return res.status(409).json({ success: false, message: 'This conversation has been resolved.' });
     }
@@ -2125,6 +2138,25 @@ router.post(
   sendRegisteredConversationMessage('owner')
 );
 router.post('/registered-conversations/:conversationId/guest/messages', sendRegisteredConversationMessage('finder'));
+
+// Only the owner (the alert's recipient) can approve or decline it - the finder who
+// scanned the QR code and sent the alert has no say in whether the chat opens.
+function respondToRegisteredConversationAlert(approve) {
+  return registeredConversationHandler('owner', async (context, req, res) => {
+    const { conversation } = context;
+    if (conversation.status !== 'awaiting-approval') {
+      return res.status(409).json({ success: false, message: 'This alert has already been responded to.' });
+    }
+    conversation.status = approve ? 'open' : 'declined';
+    conversation.respondedAt = new Date().toISOString();
+    saveItems(context.items);
+    await postgresStore.commitRequest();
+    res.json(registeredConversationView(context));
+  });
+}
+
+router.post('/registered-conversations/:conversationId/approve', requireAuth, respondToRegisteredConversationAlert(true));
+router.post('/registered-conversations/:conversationId/decline', requireAuth, respondToRegisteredConversationAlert(false));
 
 function confirmRegisteredConversation(role) {
   return registeredConversationHandler(role, async (context, req, res) => {

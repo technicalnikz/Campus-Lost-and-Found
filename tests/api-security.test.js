@@ -980,6 +980,44 @@ test('registered QR alerts create a secure owner-finder conversation with messag
   assert.equal(ownerEntry.notificationType, 'finder-conversation');
   assert.equal(Object.hasOwn(ownerEntry, 'tokenHash'), false);
   assert.equal(Object.hasOwn(ownerEntry, 'conversationToken'), false);
+  assert.equal(ownerEntry.conversationStatus, 'awaiting-approval');
+
+  // Chat is locked until the owner approves the alert.
+  const blockedMessageResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...guestHeaders },
+      body: JSON.stringify({ text: 'Can you confirm the pickup time?' }),
+    }
+  );
+  assert.equal(blockedMessageResponse.status, 409);
+
+  const guestApproveResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/approve`,
+    { method: 'POST', headers: guestHeaders }
+  );
+  assert.equal(guestApproveResponse.status, 401);
+
+  const otherOwnerApproveResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/approve`,
+    { method: 'POST', headers: { Cookie: otherStudentCookie } }
+  );
+  assert.equal(otherOwnerApproveResponse.status, 404);
+
+  const approveResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/approve`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(approveResponse.status, 200);
+  const approved = await approveResponse.json();
+  assert.equal(approved.conversation.status, 'open');
+
+  const alreadyRespondedResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/approve`,
+    { method: 'POST', headers: { Cookie: studentCookie } }
+  );
+  assert.equal(alreadyRespondedResponse.status, 409);
 
   const ownerMessageResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/messages`, {
     method: 'POST',
@@ -1105,6 +1143,67 @@ test('registered QR alerts create a secure owner-finder conversation with messag
     headers: { Cookie: studentCookie },
   });
   assert.equal(deletedConversationResponse.status, 404);
+});
+
+test('an owner can decline a registered QR alert, permanently locking the chat', async (t) => {
+  const studentCookie = await login('student@my.cspc.edu.ph', studentPassword);
+  const token = 'c'.repeat(64);
+  const submissionKey = 'registered-conversation-decline-test-01';
+  let conversationId;
+  t.after(() => {
+    if (!conversationId) return;
+    const itemsPath = path.join(dataDir, 'items.json');
+    const items = JSON.parse(fs.readFileSync(itemsPath, 'utf8'));
+    const item = items.find((entry) => entry.refCode === 'CSPC-REG-QR-0012');
+    if (item) item.notifications = item.notifications.filter((notification) => notification.id !== conversationId);
+    fs.writeFileSync(itemsPath, JSON.stringify(items));
+  });
+
+  const alertResponse = await fetch(`${baseUrl}/api/items/anonymous-notify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': submissionKey },
+    body: JSON.stringify({
+      refCode: 'CSPC-REG-QR-0012',
+      message: 'Found near the gym.',
+      locationFound: 'Gym',
+      conversationToken: token,
+    }),
+  });
+  assert.equal(alertResponse.status, 200);
+  const alert = await alertResponse.json();
+  conversationId = alert.conversation.id;
+  const guestHeaders = { Authorization: `Bearer ${token}` };
+
+  const declineResponse = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/decline`, {
+    method: 'POST',
+    headers: { Cookie: studentCookie },
+  });
+  assert.equal(declineResponse.status, 200);
+  const declined = await declineResponse.json();
+  assert.equal(declined.conversation.status, 'declined');
+
+  const blockedOwnerMessage = await fetch(`${baseUrl}/api/items/registered-conversations/${conversationId}/messages`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: studentCookie },
+    body: JSON.stringify({ text: 'Should never send.' }),
+  });
+  assert.equal(blockedOwnerMessage.status, 409);
+
+  const blockedGuestMessage = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/guest/messages`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...guestHeaders },
+      body: JSON.stringify({ text: 'Should never send.' }),
+    }
+  );
+  assert.equal(blockedGuestMessage.status, 409);
+
+  const secondApproveResponse = await fetch(
+    `${baseUrl}/api/items/registered-conversations/${conversationId}/approve`,
+    { method: 'POST', headers: { Cookie: studentCookie } }
+  );
+  assert.equal(secondApproveResponse.status, 409);
 });
 
 test('finder QR alerts appear in the owner inbox and are emailed to the owner', async (t) => {

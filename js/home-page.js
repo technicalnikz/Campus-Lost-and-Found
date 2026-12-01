@@ -3494,6 +3494,8 @@ function applyClaimThreadUpdate(thread, { silent = false } = {}) {
 
 function renderClaimThread(thread) {
   const isRegisteredConversation = Boolean(activeRegisteredFinderConversation);
+  const isAwaitingApproval = thread.claim.status === 'awaiting-approval';
+  const isDeclined = thread.claim.status === 'declined';
   const isCompleted = thread.claim.status === 'approved' || thread.claim.status === 'returned';
   document.getElementById('claimThreadTitle').textContent =
     `${isRegisteredConversation ? 'QR finder conversation' : 'Claim conversation'} · ${thread.item.title}`;
@@ -3525,9 +3527,20 @@ function renderClaimThread(thread) {
     else body.scrollTop = previousScrollTop;
   }
 
-  document.getElementById('claimThreadComposeWrap').hidden = isCompleted;
+  document.getElementById('claimThreadComposeWrap').hidden = isCompleted || isAwaitingApproval || isDeclined;
   const confirmBox = document.getElementById('claimThreadConfirm');
-  if (isCompleted) {
+  if (isAwaitingApproval) {
+    confirmBox.innerHTML =
+      activeRegisteredFinderConversation?.role === 'owner'
+        ? `<p class="thread-waiting">Approve this alert to start chatting with ${escapeHtml(thread.otherName)}.</p>
+           <button type="button" class="btn btn-primary btn-compact" data-action="approveRegisteredConversation">Approve</button>
+           <button type="button" class="btn btn-secondary btn-compact" data-action="declineRegisteredConversation">Decline</button>`
+        : `<p class="thread-waiting">Waiting for ${escapeHtml(thread.otherName)} to approve this alert before you can chat.</p>`;
+  } else if (isDeclined) {
+    confirmBox.innerHTML = `
+      <p class="thread-resolved">This alert was declined.</p>
+      <p class="thread-readonly">This conversation is read-only. New messages are disabled.</p>`;
+  } else if (isCompleted) {
     confirmBox.innerHTML = `
       <p class="thread-resolved">✅ Both sides confirmed. The return is complete.</p>
       <p class="thread-readonly">This conversation is now read-only. New messages are disabled.</p>`;
@@ -3545,7 +3558,7 @@ function renderClaimThread(thread) {
     confirmedByMe: Boolean(thread.confirmedByMe),
     confirmedByOther: Boolean(thread.confirmedByOther),
   };
-  if (isCompleted) renderClaimThreadMeetupNotification(null);
+  if (isCompleted || isAwaitingApproval || isDeclined) renderClaimThreadMeetupNotification(null);
   else if (thread.meetupNotification) renderClaimThreadMeetupNotification(thread.meetupNotification);
   updateClaimThreadHandover();
 }
@@ -3800,6 +3813,39 @@ async function confirmClaimThread() {
   }
 }
 
+// Only the owner can approve/decline (see the confirmBox branch in renderClaimThread,
+// which only renders these buttons for the owner's role).
+async function respondToActiveRegisteredConversation(approve) {
+  const conversation = activeRegisteredFinderConversation;
+  if (!conversation || conversation.role !== 'owner') return;
+  try {
+    const res = await fetch(registeredConversationEndpoint(conversation, approve ? '/approve' : '/decline'), {
+      method: 'POST',
+      headers: registeredConversationHeaders(conversation, true),
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || 'Could not update this alert.');
+    applyClaimThreadUpdate(data);
+    showToast(approve ? 'Alert approved. You can now chat.' : 'Alert declined.');
+  } catch (error) {
+    showToast(error.message || 'Network error. Please try again.', true);
+  }
+}
+
+function approveRegisteredConversation() {
+  respondToActiveRegisteredConversation(true);
+}
+
+async function declineRegisteredConversation() {
+  const confirmed = await askConfirm('Decline this alert? This cannot be undone and no chat will open.', {
+    title: 'Decline alert?',
+    confirmLabel: 'Decline',
+    icon: '🚫',
+  });
+  if (confirmed) respondToActiveRegisteredConversation(false);
+}
+
 async function deleteClaimThread() {
   if (!activeClaimThreadId) return;
   const confirmed = await askConfirm('Delete this conversation? This cannot be undone.', {
@@ -3834,6 +3880,15 @@ function setNotificationsFilter(filter) {
   document.querySelectorAll('#notificationsList .notif-item').forEach((item) => {
     item.hidden = filter !== 'all' && item.dataset.category !== filter;
   });
+}
+
+// Guest cards set conversationStatus to the literal 'expired' client-side (the saved
+// token itself lapsed); owner cards instead carry the real, possibly non-expired status
+// alongside a still-valid expiry - checking both here lets both notif cards share one
+// status reading.
+function registeredConversationStatusKey(n) {
+  if (n.conversationStatus === 'expired' || Date.parse(n.conversationExpiresAt) <= Date.now()) return 'expired';
+  return n.conversationStatus || 'open';
 }
 
 async function loadNotificationsIntoModal({ silent = false } = {}) {
@@ -3879,8 +3934,37 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
     const notificationMarkup = notifications
       .map((n) =>
         n.notificationType === 'guest-finder-conversation'
-          ? `
-      <div class="notif-item notif-item--message notif-item--guest-finder-conversation${n.conversationStatus === 'returned' ? '' : ' unread'}" data-id="${escapeHtml(String(n.id))}" data-category="conversation">
+          ? (() => {
+              const statusKey = registeredConversationStatusKey(n);
+              const badgeClass =
+                statusKey === 'returned'
+                  ? ' notif-badge--resolved'
+                  : statusKey === 'expired' || statusKey === 'declined'
+                    ? ' notif-badge--expired'
+                    : '';
+              const badgeText =
+                statusKey === 'expired'
+                  ? 'Expired'
+                  : statusKey === 'declined'
+                    ? 'Declined'
+                    : statusKey === 'returned'
+                      ? 'Return confirmed'
+                      : statusKey === 'awaiting-approval'
+                        ? 'Awaiting owner approval'
+                        : 'Saved conversation';
+              const note = n.loadError
+                ? 'Could not refresh this conversation. Your saved access is still available; try again shortly.'
+                : statusKey === 'expired'
+                  ? 'This conversation has expired.'
+                  : statusKey === 'declined'
+                    ? 'The owner declined this alert.'
+                    : statusKey === 'returned'
+                      ? 'Both sides confirmed the return.'
+                      : statusKey === 'awaiting-approval'
+                        ? 'Waiting for the owner to approve before you can chat.'
+                        : '';
+              return `
+      <div class="notif-item notif-item--message notif-item--guest-finder-conversation${statusKey === 'returned' ? '' : ' unread'}" data-id="${escapeHtml(String(n.id))}" data-category="conversation">
         <div class="notif-header">
           <div class="notif-title-group">
             <span class="notif-title-icon" aria-hidden="true">💬</span>
@@ -3889,35 +3973,15 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
           <span class="notif-time">${new Date(n.timestamp).toLocaleString()}</span>
         </div>
         <div class="notif-body">
-          <span class="notif-badge notif-badge--conversation${
-            n.conversationStatus === 'returned'
-              ? ' notif-badge--resolved'
-              : n.conversationStatus === 'expired'
-                ? ' notif-badge--expired'
-                : ''
-          }">${
-            n.conversationStatus === 'expired'
-              ? 'Expired'
-              : n.conversationStatus === 'returned'
-                ? 'Return confirmed'
-                : 'Saved conversation'
-          }</span>
+          <span class="notif-badge notif-badge--conversation${badgeClass}">${badgeText}</span>
           <p class="notif-msg">Saved on this browser so you can return to the conversation after closing the page.</p>
           ${n.lastMessage ? `<p class="notif-msg">${escapeHtml(n.lastMessage)}</p>` : ''}
-          ${
-            n.loadError
-              ? '<p class="notif-contact">Could not refresh this conversation. Your saved access is still available; try again shortly.</p>'
-              : n.conversationStatus === 'expired'
-                ? '<p class="notif-contact">This conversation has expired.</p>'
-                : n.conversationStatus === 'returned'
-                  ? '<p class="notif-contact">Both sides confirmed the return.</p>'
-                  : ''
-          }
+          ${note ? `<p class="notif-contact">${note}</p>` : ''}
         </div>
         <div class="notif-actions">
           <div class="notif-actions-primary">
             ${
-              n.conversationStatus !== 'expired'
+              statusKey !== 'expired'
                 ? `<button type="button" class="btn btn-primary btn-compact" data-action="openSavedFinderConversation" data-args="${actionArgs(n.conversationId)}">Open conversation</button>`
                 : ''
             }
@@ -3927,9 +3991,35 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
           </div>
         </div>
       </div>
-    `
+    `;
+            })()
           : n.notificationType === 'finder-conversation'
-            ? `
+            ? (() => {
+                const statusKey = registeredConversationStatusKey(n);
+                const badgeClass =
+                  statusKey === 'declined' || statusKey === 'expired'
+                    ? ' notif-badge--expired'
+                    : statusKey === 'returned'
+                      ? ' notif-badge--resolved'
+                      : '';
+                const badgeText =
+                  statusKey === 'expired'
+                    ? 'Expired'
+                    : statusKey === 'declined'
+                      ? 'Declined'
+                      : statusKey === 'returned'
+                        ? 'Return confirmed'
+                        : statusKey === 'awaiting-approval'
+                          ? 'Awaiting your approval'
+                          : 'Active conversation';
+                const finderName = escapeHtml(
+                  n.finderContact && n.finderContact !== 'Anonymous Student / Finder' ? n.finderContact : 'Anonymous finder'
+                );
+                const intro =
+                  statusKey === 'awaiting-approval'
+                    ? `<strong>${finderName}</strong> scanned the item QR code and sent an alert - approve it to start a conversation.`
+                    : `<strong>${finderName}</strong> started a secure conversation after scanning the item QR code.`;
+                return `
       <div class="notif-item notif-item--message notif-item--finder-conversation${n.read ? '' : ' unread'}" data-id="${escapeHtml(String(n.id))}" data-category="conversation">
         <div class="notif-header">
           <div class="notif-title-group">
@@ -3952,20 +4042,22 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
           <span class="notif-time">${new Date(n.timestamp).toLocaleString()}</span>
         </div>
         <div class="notif-body">
-          <span class="notif-badge notif-badge--conversation${
-            Date.parse(n.conversationExpiresAt) > Date.now() ? '' : ' notif-badge--expired'
-          }">${
-            Date.parse(n.conversationExpiresAt) > Date.now() ? 'Active conversation' : 'Expired'
-          }</span>
-          <p class="notif-msg"><strong>${escapeHtml(n.finderContact && n.finderContact !== 'Anonymous Student / Finder' ? n.finderContact : 'Anonymous finder')}</strong> started a secure conversation after scanning the item QR code.</p>
+          <span class="notif-badge notif-badge--conversation${badgeClass}">${badgeText}</span>
+          <p class="notif-msg">${intro}</p>
           <p class="notif-msg">${escapeHtml(n.lastMessage || n.message || '')}</p>
-          ${Date.parse(n.conversationExpiresAt) <= Date.now() ? '<p class="notif-contact">This conversation has expired.</p>' : ''}
+          ${statusKey === 'expired' ? '<p class="notif-contact">This conversation has expired.</p>' : statusKey === 'declined' ? '<p class="notif-contact">You declined this alert.</p>' : ''}
         </div>
         <div class="notif-actions">
           <div class="notif-actions-primary">
             ${
-              Date.parse(n.conversationExpiresAt) > Date.now()
-                ? `<button type="button" class="btn btn-primary btn-compact" data-action="openRegisteredOwnerConversation" data-args="${actionArgs(n.conversationId)}">Open conversation</button>`
+              statusKey === 'awaiting-approval'
+                ? `<button type="button" class="btn btn-primary btn-compact" data-action="approveRegisteredConversationNotification" data-args="${actionArgs(n.conversationId, '$el')}">Approve</button>
+                   <button type="button" class="btn btn-secondary btn-compact" data-action="declineRegisteredConversationNotification" data-args="${actionArgs(n.conversationId, '$el')}">Decline</button>`
+                : ''
+            }
+            ${
+              statusKey !== 'expired'
+                ? `<button type="button" class="btn ${statusKey === 'awaiting-approval' ? 'btn-outline' : 'btn-primary'} btn-compact" data-action="openRegisteredOwnerConversation" data-args="${actionArgs(n.conversationId)}">Open conversation</button>`
                 : ''
             }
           </div>
@@ -3974,7 +4066,8 @@ async function loadNotificationsIntoModal({ silent = false } = {}) {
           </div>
         </div>
       </div>
-    `
+    `;
+              })()
             : n.notificationType === 'claim-conversation'
               ? `
       <div class="notif-item notif-item--message notif-item--claim-conversation${n.read ? '' : ' unread'}" data-id="${escapeHtml(String(n.id))}" data-category="conversation">
@@ -4283,6 +4376,41 @@ async function deleteRegisteredConversationNotification(notificationId, itemId, 
     button.disabled = false;
     showToast(error.message || 'Could not delete the conversation.', 'error');
   }
+}
+
+async function respondToRegisteredConversationNotification(conversationId, approve, button) {
+  if (!conversationId || button?.disabled) return;
+  if (!approve) {
+    const confirmed = await askConfirm('Decline this alert? This cannot be undone and no chat will open.', {
+      title: 'Decline alert?',
+      confirmLabel: 'Decline',
+      icon: '🚫',
+    });
+    if (!confirmed) return;
+  }
+  if (button) button.disabled = true;
+  try {
+    const res = await fetch(
+      `/api/items/registered-conversations/${encodeURIComponent(conversationId)}/${approve ? 'approve' : 'decline'}`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }
+    );
+    const data = await res.json();
+    if (!res.ok || !data.success) throw new Error(data.message || 'Could not update this alert.');
+    showToast(approve ? 'Alert approved. You can now chat.' : 'Alert declined.');
+    await loadNotificationsIntoModal({ silent: true });
+    await loadMyNotifications();
+  } catch (error) {
+    if (button) button.disabled = false;
+    showToast(error.message || 'Network error. Please try again.', true);
+  }
+}
+
+function approveRegisteredConversationNotification(conversationId, button) {
+  respondToRegisteredConversationNotification(conversationId, true, button);
+}
+
+function declineRegisteredConversationNotification(conversationId, button) {
+  respondToRegisteredConversationNotification(conversationId, false, button);
 }
 
 async function deleteClaimConversationNotification(claimId, button) {
